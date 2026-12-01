@@ -1,6 +1,6 @@
 # Epic: UI Sync-Invoices dengan Preview (Ekstrakurikuler & Daycare)
 
-> **Status:** Ready
+> **Status:** Sebagian superseded — bagian daycare (tombol "Sync Invoice") sudah dihapus, lihat §10.
 > **Priority:** P2
 
 ---
@@ -79,7 +79,7 @@ POST /v1/daycare-enrollments/preview-sync-invoices
 
 Tombol di header halaman yang sudah ada:
 - **"Sinkronkan Tagihan"** — `administrasi/ekskul/index.tsx`
-- **"Sync Invoice"** — `administrasi/daycare/index.tsx` (tab Pendaftaran, sebelah "Generate SPD Bulanan")
+- ~~"Sync Invoice" — `administrasi/daycare/index.tsx` (tab Pendaftaran, sebelah "Generate SPD Bulanan")~~ → **SUPERSEDED** (§10): tombol daycare dihapus; generate dipindah ke tab Kehadiran Bulanan dan mengikuti bulan terpilih.
 
 Alur dialog (komponen bersama `SyncPreviewDialog`):
 
@@ -155,3 +155,25 @@ Hook preview ditulis manual mengikuti pola `invoice-quantity.ts` (atau via `gene
 
 - "Bagaimana implementasinya?" → Ekstraksi helper + dry-run compute + dialog 2-tahap (preview → jalankan)
 - Preview vs eksekusi bisa tidak sinkron (data berubah di antara) → toast error dari sync tetap ditampilkan
+
+---
+
+## 10. Perubahan Lanjutan (2026-12-01): Daycare Disuperseded
+
+Tombol **"Sync Invoice"** di tab Pendaftaran daycare **dihapus**. Alasan: aksinya hanya berlaku untuk enrollment premium dan merupakan subset dari generate bulanan, sehingga menimbulkan tiga tombol dengan tumpang tindih makna.
+
+**Alur daycare sekarang (2 aksi):**
+
+1. Tab **Kehadiran Bulanan** → pilih bulan → isi hari → **Simpan Kehadiran Bulanan**.
+   `PUT /v1/daycare-enrollments/monthly-attendance` menyimpan lalu **auto-generate** tagihan siswa tersebut untuk bulan itu (`ClearWhenNoAttendance=true`).
+2. Tombol **"Generate Tagihan <Bulan>"** di tab yang sama (dengan ConfirmDialog) → `POST /v1/daycare-enrollments/generate-monthly-bulk`, memakai **bulan/tahun yang dipilih** (sebelumnya hardcoded bulan berjalan). Dipakai untuk regenerate setelah perubahan paket/slot atau perbaikan data.
+
+**Status endpoint:**
+
+- `POST /v1/daycare-enrollments/sync-invoices` dan `POST /v1/daycare-enrollments/preview-sync-invoices` **tetap ada di backend** sebagai jalur recovery/programmatic, tetapi **sengaja tidak punya UI** (pengecualian sadar terhadap R.6).
+- Endpoint preview tetap dipakai/dipertahankan untuk potensi kebutuhan audit; `SyncPreviewDialog` masih dipakai modul ekskul.
+
+**Konsekuensi terhadap requirement lama:**
+
+- R.5/R.6 ("semua endpoint punya UI") berlaku untuk ekskul, tetapi **daycare menjadi pengecualian** yang disetujui.
+- Ringkasan per kategori regular/premium di preview daycare tidak lagi relevan karena generate bulanan sudah menangani keduanya (premium = SPD flat, regular = berbasis kehadiran).

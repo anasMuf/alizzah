@@ -226,12 +226,20 @@ function DetailTagihanPage() {
 					value <= 31
 				);
 			}
-			// Item flat: validasi nama dan nominal
-			return !!itemName && Number(itemAmount) > 0;
+			// Item flat: validasi nama dan nominal. Baris penyesuaian boleh negatif.
+			const isAdjustment = editingItem.category === "adjustment";
+			return (
+				!!itemName &&
+				(isAdjustment ? Number(itemAmount) !== 0 : Number(itemAmount) > 0)
+			);
 		}
 		if (!selectedFeeItemId) return false;
 		if (selectedFeeItemId === "custom") {
-			return !!itemName && Number(itemAmount) > 0;
+			const isAdjustment = itemCategory === "adjustment";
+			return (
+				!!itemName &&
+				(isAdjustment ? Number(itemAmount) !== 0 : Number(itemAmount) > 0)
+			);
 		}
 		if (
 			selectedFeeItem?.unit === "per_day" ||
@@ -245,6 +253,7 @@ function DetailTagihanPage() {
 		selectedFeeItem,
 		itemName,
 		itemAmount,
+		itemCategory,
 		unitQuantity,
 		editingItem,
 	]);
@@ -639,6 +648,8 @@ function DetailTagihanPage() {
 	const totalAmount = Number(invoice.total_amount);
 	const paidAmount = Number(invoice.paid_amount);
 	const sisa = Math.max(0, totalAmount - paidAmount);
+	// Kelebihan bayar = pembayaran (termasuk pada paket lama) melebihi total setelah penyesuaian.
+	const kelebihan = Math.max(0, paidAmount - totalAmount);
 
 	const renderItemRow = (item: any) => {
 		const itemTotal = Number(item.amount);
@@ -670,6 +681,11 @@ function DetailTagihanPage() {
 								Tagihan Tambahan/Insidental
 							</p>
 						)}
+						{item.category === "adjustment" && (
+							<p className="text-xs text-emerald-600 mt-1">
+								Penyesuaian / kelebihan bayar — bukan tagihan baru
+							</p>
+						)}
 						{item.notes && (
 							<p className="text-xs text-amber-700 mt-1">{item.notes}</p>
 						)}
@@ -686,7 +702,7 @@ function DetailTagihanPage() {
 						<div className="text-sm font-semibold text-gray-900">
 							{formatCurrency(itemTotal)}
 						</div>
-						{!isPaid && (
+						{(!isPaid || item.category === "adjustment") && (
 							<div className="mt-2 flex gap-2 justify-end">
 								{itemPaid === 0 && (
 									<button
@@ -903,7 +919,9 @@ function DetailTagihanPage() {
 					<div className="text-sm text-gray-500 mb-1">Status Pembayaran</div>
 					<div className="text-xl">{getStatusText(invoice.status)}</div>
 
-					<div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-2">
+					<div
+						className={`mt-4 grid grid-cols-1 ${kelebihan > 0 ? "sm:grid-cols-4" : "sm:grid-cols-3"} gap-x-8 gap-y-2`}
+					>
 						<div>
 							<div className="text-sm text-gray-500">Total Tagihan</div>
 							<div className="text-lg font-semibold text-gray-900">
@@ -924,6 +942,16 @@ function DetailTagihanPage() {
 								{formatCurrency(sisa)}
 							</div>
 						</div>
+						{kelebihan > 0 && (
+							<div>
+								<div className="text-sm font-medium text-emerald-600">
+									Kelebihan Bayar
+								</div>
+								<div className="text-lg font-bold text-emerald-600">
+									{formatCurrency(kelebihan)}
+								</div>
+							</div>
+						)}
 					</div>
 				</div>
 
@@ -1298,7 +1326,9 @@ function DetailTagihanPage() {
 										value={itemAmount}
 										onChange={(e: any) => setItemAmount(e.target.value)}
 										required
-										min="1"
+										min={
+											editingItem.category === "adjustment" ? undefined : "1"
+										}
 										disabled={
 											!!(
 												editingItem.is_koperasi &&
@@ -1434,8 +1464,12 @@ function DetailTagihanPage() {
 									value={itemAmount}
 									onChange={(e: any) => setItemAmount(e.target.value)}
 									required
-									min="1"
-									placeholder="Masukkan nominal"
+									min={itemCategory === "adjustment" ? undefined : "1"}
+									placeholder={
+										itemCategory === "adjustment"
+											? "Negatif untuk potongan, mis. -80000"
+											: "Masukkan nominal"
+									}
 								/>
 								<div>
 									<label className="block text-sm font-medium leading-6 text-gray-900 mb-2">
@@ -1447,7 +1481,16 @@ function DetailTagihanPage() {
 										className="block w-full rounded-md border-0 py-1.5 text-gray-900 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-indigo-600 sm:text-sm sm:leading-6"
 									>
 										<option value="incidental">Insidental / Tambahan</option>
+										<option value="adjustment">
+											Penyesuaian (potongan / kelebihan bayar)
+										</option>
 									</select>
+									{itemCategory === "adjustment" && (
+										<p className="mt-1 text-xs text-gray-500">
+											Baris ini langsung berstatus lunas dan tidak menagihkan
+											pembayaran baru. Gunakan nominal negatif untuk potongan.
+										</p>
+									)}
 								</div>
 							</>
 						)}

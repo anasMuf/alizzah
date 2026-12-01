@@ -9,7 +9,6 @@ import {
 	Minus,
 	Pencil,
 	Plus,
-	RefreshCw,
 	Search,
 	ShieldCheck,
 	ShieldX,
@@ -27,24 +26,17 @@ import {
 	useGetV1DaycareEnrollmentsMonthlyAttendance,
 	usePatchV1DaycareEnrollmentsIdStatus,
 	usePostV1DaycareEnrollmentsGenerateMonthlyBulk,
-	usePostV1DaycareEnrollmentsSyncInvoices,
 	usePutV1DaycareEnrollmentsMonthlyAttendance,
 } from "#/api/endpoints/daycare-enrollments/daycare-enrollments";
 import {
 	getGetV1InvoicesQueryKey,
 	getGetV1StudentsIdInvoicesQueryKey,
 } from "#/api/endpoints/invoices/invoices";
-import { postV1DaycareEnrollmentsPreviewSyncInvoices } from "#/api/endpoints/sync-invoices/sync-invoices";
 import { customInstance } from "#/api/mutator/custom-instance";
 import {
 	BillingMonthsDialog,
 	buildAcademicYearMonths,
 } from "#/components/molecules/BillingMonthsDialog";
-import {
-	SyncPreviewDialog,
-	type SyncPreviewRow,
-	type SyncPreviewSummaryItem,
-} from "#/components/molecules/SyncPreviewDialog";
 import {
 	Badge,
 	Button,
@@ -138,8 +130,6 @@ function EnrollmentTab() {
 		useState<any>(null);
 	const [isActivateOpen, setIsActivateOpen] = useState(false);
 	const [enrollmentToActivate, setEnrollmentToActivate] = useState<any>(null);
-	const [generatingBulkSpd, setGeneratingBulkSpd] = useState(false);
-	const [syncOpen, setSyncOpen] = useState(false);
 
 	// Kelola Bulan — skip tagihan bulanan daycare
 	const [billingTarget, setBillingTarget] = useState<{
@@ -158,8 +148,6 @@ function EnrollmentTab() {
 	const [deleteWarning, setDeleteWarning] = useState<any>(null); // unpaid invoices warning
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [isCheckingDelete, setIsCheckingDelete] = useState(false);
-
-	const bulkSpdMutation = usePostV1DaycareEnrollmentsGenerateMonthlyBulk();
 
 	// Bulan-bulan tahun ajaran aktif (untuk grid dialog Kelola Bulan)
 	const activeYearMonths = useMemo(
@@ -236,47 +224,6 @@ function EnrollmentTab() {
 			},
 		});
 
-	const syncMutation = usePostV1DaycareEnrollmentsSyncInvoices({
-		mutation: {
-			onSuccess: (res: any) => {
-				const d = res?.data?.data;
-				addToast({
-					variant: "success",
-					title: "Berhasil",
-					message: d
-						? `Sinkron selesai — ${d.total_synced} dari ${d.total_enrollments} enrollment diproses, ${d.total_skipped} dilewati.`
-						: "Sinkronisasi tagihan daycare selesai.",
-				});
-				queryClient.invalidateQueries({
-					queryKey: getGetV1DaycareEnrollmentsQueryKey(),
-				});
-				queryClient.invalidateQueries({ queryKey: getGetV1InvoicesQueryKey() });
-				setSyncOpen(false);
-			},
-			onError: (err: any) =>
-				addToast({ variant: "error", title: "Gagal", message: err?.message }),
-		},
-	});
-
-	const loadSyncPreview = async () => {
-		const res = await postV1DaycareEnrollmentsPreviewSyncInvoices();
-		const d = res.data.data;
-
-		const rows: SyncPreviewRow[] = d.items.map((it) => ({
-			key: `${it.student_id}-${it.category}`,
-			title: it.student_name,
-			action: `${CATEGORY_LABELS[it.category] ?? it.category} — ${it.reason}`,
-			status: it.will_sync ? "change" : "skip",
-		}));
-		const totalWillSync = d.items.filter((it) => it.will_sync).length;
-		const summary: SyncPreviewSummaryItem[] = [
-			{ label: "Enrollment", value: d.total_enrollments },
-			{ label: "Akan disinkronkan", value: totalWillSync },
-			{ label: "Dilewati", value: d.total_enrollments - totalWillSync },
-		];
-		return { summary, rows };
-	};
-
 	const {
 		data: response,
 		isLoading,
@@ -319,33 +266,6 @@ function EnrollmentTab() {
 			month: "short",
 			year: "numeric",
 		});
-
-	const handleGenerateBulkSPD = async () => {
-		if (!activeAy) return;
-		const now = new Date();
-		setGeneratingBulkSpd(true);
-		try {
-			const result = await bulkSpdMutation.mutateAsync({
-				data: {
-					academic_year_id: activeAy.id,
-					month: now.getMonth() + 1,
-					year: now.getFullYear(),
-				},
-			});
-			addToast({
-				variant: "success",
-				title: "Berhasil",
-				message: (result as any)?.message || "SPD berhasil digenerate.",
-			});
-			queryClient.invalidateQueries({
-				queryKey: getGetV1DaycareEnrollmentsQueryKey(),
-			});
-		} catch (e: any) {
-			addToast({ variant: "error", title: "Gagal", message: e.message });
-		} finally {
-			setGeneratingBulkSpd(false);
-		}
-	};
 
 	const handleDeleteCheck = async (enrollment: any) => {
 		setEnrollmentToDelete(enrollment);
@@ -432,26 +352,6 @@ function EnrollmentTab() {
 					<p className="text-sm text-gray-500">Kelola pendaftaran daycare.</p>
 				</div>
 				<div className="flex items-center gap-2">
-					<Button
-						variant="secondary"
-						onClick={() => setSyncOpen(true)}
-						className="flex items-center gap-2"
-						title="Sinkronkan item invoice daycare untuk semua enrollment aktif"
-					>
-						<RefreshCw className="h-4 w-4" />
-						Sync Invoice
-					</Button>
-					<Button
-						variant="secondary"
-						onClick={handleGenerateBulkSPD}
-						disabled={generatingBulkSpd}
-						className="flex items-center gap-2"
-					>
-						<Cog
-							className={`h-4 w-4 ${generatingBulkSpd ? "animate-spin" : ""}`}
-						/>
-						{generatingBulkSpd ? "Generate..." : "Generate SPD Bulanan"}
-					</Button>
 					<Link to="/administrasi/daycare/baru" search={{} as any}>
 						<Button className="flex items-center gap-2">
 							<Plus className="h-4 w-4" />
@@ -737,18 +637,6 @@ function EnrollmentTab() {
 				</div>
 			</ConfirmDialog>
 
-			{/* Dialog Preview Sinkronisasi Invoice Daycare */}
-			<SyncPreviewDialog
-				open={syncOpen}
-				onClose={() => setSyncOpen(false)}
-				title="Sync Invoice Daycare"
-				description="Sinkronkan item invoice bulanan untuk semua enrollment daycare aktif. Enrollment premium akan diproses, regular dilewati."
-				loadPreview={loadSyncPreview}
-				runSync={async () => {
-					await syncMutation.mutateAsync();
-				}}
-			/>
-
 			{/* Dialog Kelola Bulan — skip tagihan bulanan daycare */}
 			<BillingMonthsDialog
 				open={!!billingTarget && billingPaidMonths !== null}
@@ -804,6 +692,8 @@ function AttendanceTab() {
 		>
 	>({});
 	const [saving, setSaving] = useState(false);
+	const [generatingMonth, setGeneratingMonth] = useState(false);
+	const [isGenerateOpen, setIsGenerateOpen] = useState(false);
 	// Track whether we've already loaded data for the current month/year
 	const lastSynced = useRef<{ month: number; year: number } | null>(null);
 
@@ -873,6 +763,37 @@ function AttendanceTab() {
 			},
 		},
 	});
+
+	const bulkSpdMutation = usePostV1DaycareEnrollmentsGenerateMonthlyBulk();
+
+	const handleGenerateMonth = async () => {
+		if (!activeAy) return;
+		setGeneratingMonth(true);
+		try {
+			const result = await bulkSpdMutation.mutateAsync({
+				data: {
+					academic_year_id: activeAy.id,
+					month,
+					year,
+				},
+			});
+			addToast({
+				variant: "success",
+				title: "Berhasil",
+				message:
+					(result as any)?.message || "Tagihan daycare berhasil digenerate.",
+			});
+			queryClient.invalidateQueries({
+				queryKey: getGetV1DaycareEnrollmentsQueryKey(),
+			});
+			queryClient.invalidateQueries({ queryKey: getGetV1InvoicesQueryKey() });
+		} catch (e: any) {
+			addToast({ variant: "error", title: "Gagal", message: e?.message });
+		} finally {
+			setGeneratingMonth(false);
+			setIsGenerateOpen(false);
+		}
+	};
 
 	const handleSave = async () => {
 		setSaving(true);
@@ -1027,26 +948,42 @@ function AttendanceTab() {
 			</div>
 
 			<div className="bg-white rounded-xl shadow-sm ring-1 ring-gray-900/5 p-4">
-				{/* Month/Year selector */}
-				<div className="flex items-center gap-3 mb-4">
-					<label className="text-sm font-medium text-gray-700">Bulan:</label>
-					<button
-						type="button"
-						onClick={() => handleMonthChange(-1)}
-						className="px-2 py-1 text-gray-500 hover:text-gray-700 border rounded"
+				{/* Month/Year selector + generate tagihan bulan terpilih */}
+				<div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+					<div className="flex items-center gap-3">
+						<label className="text-sm font-medium text-gray-700">Bulan:</label>
+						<button
+							type="button"
+							onClick={() => handleMonthChange(-1)}
+							className="px-2 py-1 text-gray-500 hover:text-gray-700 border rounded"
+						>
+							◀
+						</button>
+						<span className="text-sm font-semibold text-gray-900 min-w-[140px] text-center">
+							{monthNames[month - 1]} {year}
+						</span>
+						<button
+							type="button"
+							onClick={() => handleMonthChange(1)}
+							className="px-2 py-1 text-gray-500 hover:text-gray-700 border rounded"
+						>
+							▶
+						</button>
+					</div>
+					<Button
+						variant="secondary"
+						className="flex items-center gap-2"
+						disabled={generatingMonth || enrollments.length === 0}
+						onClick={() => setIsGenerateOpen(true)}
+						title={`Hitung ulang tagihan daycare ${monthNames[month - 1]} ${year} untuk semua siswa aktif`}
 					>
-						◀
-					</button>
-					<span className="text-sm font-semibold text-gray-900 min-w-[140px] text-center">
-						{monthNames[month - 1]} {year}
-					</span>
-					<button
-						type="button"
-						onClick={() => handleMonthChange(1)}
-						className="px-2 py-1 text-gray-500 hover:text-gray-700 border rounded"
-					>
-						▶
-					</button>
+						<Cog
+							className={`h-4 w-4 ${generatingMonth ? "animate-spin" : ""}`}
+						/>
+						{generatingMonth
+							? "Generate..."
+							: `Generate Tagihan ${monthNames[month - 1]}`}
+					</Button>
 				</div>
 
 				{enrollments.length === 0 ? (
@@ -1186,6 +1123,35 @@ function AttendanceTab() {
 					</>
 				)}
 			</div>
+
+			<ConfirmDialog
+				open={isGenerateOpen}
+				onCancel={() => setIsGenerateOpen(false)}
+				onConfirm={handleGenerateMonth}
+				title={`Generate Tagihan ${monthNames[month - 1]} ${year}`}
+				variant="primary"
+				confirmLabel={generatingMonth ? "Memproses..." : "Generate Tagihan"}
+			>
+				<div className="space-y-3">
+					<p>
+						Hitung ulang tagihan daycare untuk semua siswa aktif bulan{" "}
+						<strong>
+							{monthNames[month - 1]} {year}
+						</strong>
+						?
+					</p>
+					<ul className="text-sm text-gray-600 list-disc pl-5 space-y-1">
+						<li>
+							Item <strong>belum dibayar</strong> dihitung ulang dari data
+							kehadiran bulan ini.
+						</li>
+						<li>Item yang sudah dibayar tidak diubah.</li>
+						<li>
+							Siswa tanpa data kehadiran akan dilewati (tidak ada tagihan baru).
+						</li>
+					</ul>
+				</div>
+			</ConfirmDialog>
 		</div>
 	);
 }

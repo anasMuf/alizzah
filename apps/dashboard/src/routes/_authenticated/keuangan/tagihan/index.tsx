@@ -1,13 +1,24 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useAtom } from "jotai";
-import { ChevronRight, Filter, Plus, RefreshCw, Search } from "lucide-react";
+import {
+	ChevronRight,
+	Filter,
+	Loader2,
+	Plus,
+	Printer,
+	RefreshCw,
+	Search,
+} from "lucide-react";
 import { useCallback, useState } from "react";
 import { useDebounce } from "use-debounce";
 import { useGetV1ClassGroups } from "#/api/endpoints/class-groups/class-groups";
 import { useSyncSavingsMandatory } from "#/api/endpoints/invoices/invoice-sync-savings";
 import { useGetV1Invoices } from "#/api/endpoints/invoices/invoices";
 import { Badge, Button, Pagination, useToast } from "#/components/ui";
+import { groupInvoicesByStudent } from "#/features/keuangan/bulk-tagihan";
+import { printStudentBills } from "#/features/keuangan/bulk-tagihan-print";
 import { ManualInvoiceForm } from "#/features/keuangan/components/ManualInvoiceForm";
+import { fetchAllInvoices } from "#/features/keuangan/fetch-all-invoices";
 import { invoiceTypeLabel } from "#/features/keuangan/invoice-labels";
 import { academicYearAtom } from "../../../../store/global";
 import { formatCurrency } from "../../../../utils/format";
@@ -63,6 +74,7 @@ function TagihanListPage() {
 	const [debouncedSearch] = useDebounce(search, 500);
 
 	const [isAddInvoiceOpen, setIsAddInvoiceOpen] = useState(false);
+	const [isBulkPrinting, setIsBulkPrinting] = useState(false);
 
 	// Helper to update search params in the URL
 	const updateSearch = useCallback(
@@ -107,6 +119,50 @@ function TagihanListPage() {
 		});
 	};
 
+	/**
+	 * Cetak tagihan massal: ambil SEMUA tagihan belum lunas yang cocok dengan
+	 * filter aktif, kelompokkan per siswa, lalu cetak satu halaman per siswa.
+	 * Status dipaksa "unpaid" karena yang dicetak hanya siswa yang masih punya
+	 * tunggakan.
+	 */
+	const handleBulkPrint = async () => {
+		if (!activeAy?.id) return;
+		setIsBulkPrinting(true);
+		try {
+			const allInvoices = await fetchAllInvoices({
+				academic_year_id: activeAy.id,
+				status: "unpaid",
+				...(debouncedSearch ? { search: debouncedSearch } : {}),
+				...(type ? { type } : {}),
+				...(class_group_id ? { class_group_id } : {}),
+				...(month ? { month } : {}),
+			});
+
+			const groups = groupInvoicesByStudent(allInvoices);
+			if (groups.length === 0) {
+				addToast({
+					variant: "warning",
+					title: "Tidak ada tagihan",
+					message: "Tidak ditemukan tagihan belum lunas untuk filter saat ini.",
+				});
+				return;
+			}
+
+			printStudentBills(groups, { academicYearName: activeAy.name });
+		} catch (err) {
+			addToast({
+				variant: "error",
+				title: "Gagal mencetak",
+				message:
+					err instanceof Error
+						? err.message
+						: "Terjadi kesalahan saat menyiapkan cetak.",
+			});
+		} finally {
+			setIsBulkPrinting(false);
+		}
+	};
+
 	const getStatusBadge = (status: string, sisa: number) => {
 		if (status === "paid") return <Badge variant="success">● Lunas</Badge>;
 		if (status === "unpaid") return <Badge variant="danger">Belum Lunas</Badge>;
@@ -134,6 +190,19 @@ function TagihanListPage() {
 					</p>
 				</div>
 				<div className="mt-4 flex flex-wrap gap-2 sm:mt-0">
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={isBulkPrinting || !activeAy?.id}
+						onClick={handleBulkPrint}
+					>
+						{isBulkPrinting ? (
+							<Loader2 className="w-4 h-4 mr-2 animate-spin" />
+						) : (
+							<Printer className="w-4 h-4 mr-2" />
+						)}
+						{isBulkPrinting ? "Menyiapkan..." : "Cetak Tagihan Massal"}
+					</Button>
 					<Button
 						variant="primary"
 						size="sm"

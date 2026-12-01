@@ -29,13 +29,16 @@ export interface PrintOptions {
 	signatoryTitle?: string;
 }
 
-const DEFAULTS: Required<
-	Omit<PrintOptions, "subtitle" | "signatoryName" | "signatoryTitle">
-> & {
+interface ResolvedPrintOptions
+	extends Required<
+		Omit<PrintOptions, "subtitle" | "signatoryName" | "signatoryTitle">
+	> {
 	subtitle: string;
 	signatoryName: string;
 	signatoryTitle: string;
-} = {
+}
+
+const DEFAULTS: ResolvedPrintOptions = {
 	title: "Cetak",
 	logo: "/logo192.png",
 	schoolName: "PAUD UNGGULAN AL-IZZAH MOJOKERTO",
@@ -92,23 +95,15 @@ export function cacheAppSettings(settings: Record<string, string>): void {
 	}
 }
 
-/**
- * Membuka jendela print baru dengan konten HTML dan memicu dialog cetak browser.
- *
- * @param innerHtml - Konten HTML yang akan dicetak (hanya bagian body, tanpa <body> tag)
- * @param options - Konfigurasi print (logo, nama sekolah, dll)
- */
-export function openPrintWindow(
-	innerHtml: string,
-	options: PrintOptions = {},
-): void {
+/** Gabungkan defaults + setting tersimpan + opsi pemanggil. */
+function resolveOptions(options: PrintOptions = {}): ResolvedPrintOptions {
 	const stored = {
 		logo: readSetting("logo_url"),
 		signature: readSetting("signature_url"),
 		signatoryName: readSetting("signatory_name"),
 		signatoryTitle: readSetting("signatory_title"),
 	};
-	const opts = {
+	return {
 		...DEFAULTS,
 		logo: stored.logo || DEFAULTS.logo,
 		signature: stored.signature || DEFAULTS.signature,
@@ -116,265 +111,34 @@ export function openPrintWindow(
 		signatoryTitle: stored.signatoryTitle || DEFAULTS.signatoryTitle,
 		...options,
 	};
-	const now = new Date();
-	const dateStr = now.toLocaleDateString("id-ID", {
+}
+
+/** Tanggal cetak yang konsisten untuk footer. */
+function printDateString(): string {
+	return new Date().toLocaleDateString("id-ID", {
 		day: "numeric",
 		month: "long",
 		year: "numeric",
 		hour: "2-digit",
 		minute: "2-digit",
 	});
+}
 
-	const fullHtml = `<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${escapeHtml(opts.title)}</title>
-<style>
-	@page {
-		size: ${opts.pageSize} ${opts.orientation};
-		margin: ${opts.margin};
-	}
-	*, *::before, *::after {
-		box-sizing: border-box;
-		margin: 0;
-		padding: 0;
-	}
-	body {
-		font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-		font-size: 12px;
-		color: #1f2937;
-		line-height: 1.6;
-		-webkit-print-color-adjust: exact;
-		print-color-adjust: exact;
-	}
+/** Header sekolah (logo + nama). */
+function buildHeaderHtml(opts: ResolvedPrintOptions): string {
+	return `<div class="print-header">
+			${opts.logo ? `<img src="${escapeAttr(opts.logo)}" class="logo" alt="Logo" />` : ""}
+			<div class="header-text text-center">
+				<h1>${escapeHtml(opts.schoolName)}</h1>
+				${opts.subtitle ? `<p class="subtitle">${escapeHtml(opts.subtitle)}</p>` : ""}
+			</div>
+		</div>`;
+}
 
-	/* ===== HEADER ===== */
-	.print-header {
-		display: flex;
-		align-items: center;
-		gap: 16px;
-		border-bottom: 2px solid #1f2937;
-		padding-bottom: 12px;
-		margin-bottom: 20px;
-	}
-	.print-header .logo {
-		width: 56px;
-		height: 56px;
-		object-fit: contain;
-		flex-shrink: 0;
-	}
-	.print-header .header-text {
-		flex: 1;
-	}
-	.print-header h1 {
-		font-size: 16px;
-		font-weight: 700;
-		letter-spacing: 0.5px;
-		margin-bottom: 2px;
-		color: #111827;
-	}
-	.print-header .subtitle {
-		font-size: 11px;
-		color: #6b7280;
-		margin-top: 2px;
-	}
-
-	/* ===== TABLES ===== */
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		margin-bottom: 16px;
-	}
-	table thead th {
-		text-align: left;
-		font-size: 11px;
-		font-weight: 600;
-		padding: 7px 8px;
-		border-bottom: 2px solid #1f2937;
-		background-color: #f9fafb;
-		color: #111827;
-		white-space: nowrap;
-	}
-	table tbody td {
-		padding: 6px 8px;
-		border-bottom: 1px solid #e5e7eb;
-		font-size: 11px;
-		vertical-align: top;
-	}
-	table tfoot td {
-		padding: 8px;
-		font-size: 11px;
-		font-weight: 600;
-	}
-	table .border-t-foot {
-		border-top: 2px solid #1f2937;
-	}
-
-	/* ===== UTILITIES ===== */
-	.text-right  { text-align: right; }
-	.text-center { text-align: center; }
-	.text-left   { text-align: left; }
-	.font-bold   { font-weight: 700; }
-	.font-mono   { font-family: "SF Mono", "Fira Code", "Fira Mono", "Roboto Mono", monospace; }
-	.text-sm     { font-size: 10px; }
-	.text-base   { font-size: 12px; }
-	.text-lg     { font-size: 14px; }
-	.text-xl     { font-size: 16px; }
-	.text-gray   { color: #6b7280; }
-	.text-red    { color: #dc2626; }
-	.text-green  { color: #16a34a; }
-	.text-amber  { color: #d97706; }
-	.bg-red-50   { background-color: #fef2f2; }
-	.bg-green-50 { background-color: #f0fdf4; }
-	.bg-amber-50 { background-color: #fffbeb; }
-	.bg-gray-50  { background-color: #f9fafb; }
-	.uppercase   { text-transform: uppercase; }
-	.letter-spacing { letter-spacing: 0.5px; }
-
-	.mb-2  { margin-bottom: 8px; }
-	.mb-4  { margin-bottom: 16px; }
-	.mb-6  { margin-bottom: 24px; }
-	.mt-2  { margin-top: 8px; }
-	.mt-4  { margin-top: 16px; }
-	.mt-8  { margin-top: 32px; }
-	.mr-2  { margin-right: 8px; }
-	.p-2  { padding: 8px; }
-	.p-4  { padding: 16px; }
-	.py-2 { padding-top: 8px; padding-bottom: 8px; }
-	.py-3 { padding-top: 12px; padding-bottom: 12px; }
-	.px-3 { padding-left: 12px; padding-right: 12px; }
-
-	.rounded { border-radius: 4px; }
-	.border { border: 1px solid #e5e7eb; }
-	.border-b { border-bottom: 1px solid #e5e7eb; }
-	.border-t { border-top: 1px solid #e5e7eb; }
-	.border-b-2 { border-bottom: 2px solid #1f2937; }
-
-	.inline-block { display: inline-block; }
-
-	.grid-2 {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 16px;
-	}
-	.grid-3 {
-		display: grid;
-		grid-template-columns: 1fr 1fr 1fr;
-		gap: 12px;
-	}
-
-	.badge {
-		display: inline-block;
-		padding: 2px 8px;
-		border-radius: 9999px;
-		font-size: 10px;
-		font-weight: 600;
-	}
-	.badge-success { background: #dcfce7; color: #166534; }
-	.badge-warning { background: #fef3c7; color: #92400e; }
-	.badge-danger  { background: #fee2e2; color: #991b1b; }
-
-	.space-y-1 > * + * { margin-top: 4px; }
-	.space-y-2 > * + * { margin-top: 8px; }
-	.gap-x-8 > * + * { margin-left: 0; }
-
-	/* ===== SIGNATURE ===== */
-	.signature-section {
-		display: flex;
-		justify-content: flex-end;
-		margin-top: 48px;
-		margin-bottom: 16px;
-	}
-	.signature-box {
-		text-align: center;
-		min-width: 180px;
-	}
-	.signature-label {
-		font-size: 11px;
-		color: #374151;
-		margin-bottom: 2px;
-	}
-	.signature-title {
-		font-size: 11px;
-		font-weight: 600;
-		color: #1f2937;
-		margin-bottom: 24px;
-	}
-	.signature-img-wrapper {
-		display: inline-block;
-		margin-bottom: 4px;
-	}
-	.signature-img {
-		max-width: 140px;
-		max-height: 60px;
-		object-fit: contain;
-	}
-	.signature-placeholder {
-		height: 60px;
-	}
-	.signature-line {
-		width: 100%;
-		border-bottom: 1px solid #1f2937;
-		margin: 8px 0 4px;
-	}
-	.signature-name {
-		font-size: 11px;
-		font-weight: 600;
-		color: #1f2937;
-		margin-top: 4px;
-	}
-
-	/* ===== FOOTER ===== */
-	.print-footer {
-		margin-top: 40px;
-		padding-top: 16px;
-		border-top: 1px solid #d1d5db;
-		text-align: center;
-		font-size: 10px;
-		color: #9ca3af;
-	}
-
-	/* ===== IMAGE HANDLING ===== */
-	img {
-		max-width: 100%;
-		height: auto;
-	}
-	img.logo {
-		/* Logo tidak boleh pecah saat print */
-		image-rendering: auto;
-	}
-
-	/* ===== PAGE BREAK CONTROL ===== */
-	.break-before { page-break-before: always; }
-	.break-after  { page-break-after: always; }
-	.break-inside-avoid { page-break-inside: avoid; }
-
-	/* ===== RESPONSIVE PRINT ===== */
-	@media print {
-		body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-	}
-</style>
-</head>
-<body>
-	<!-- HEADER -->
-	<div class="print-header">
-		${opts.logo ? `<img src="${escapeAttr(opts.logo)}" class="logo" alt="Logo" />` : ""}
-		<div class="header-text text-center">
-			<h1>${escapeHtml(opts.schoolName)}</h1>
-			${opts.subtitle ? `<p class="subtitle">${escapeHtml(opts.subtitle)}</p>` : ""}
-		</div>
-	</div>
-
-	<!-- CONTENT -->
-	${innerHtml}
-
-	${
-		opts.signatoryName || opts.signature
-			? `
-		<!-- TANDA TANGAN -->
-		<div class="signature-section">
+/** Blok tanda tangan (kosong bila tidak dikonfigurasi). */
+function buildSignatureHtml(opts: ResolvedPrintOptions): string {
+	if (!opts.signatoryName && !opts.signature) return "";
+	return `<div class="signature-section">
 			<div class="signature-box">
 				<p class="signature-label">Mengetahui,</p>
 				${opts.signatoryTitle ? `<p class="signature-title">${escapeHtml(opts.signatoryTitle)}</p>` : ""}
@@ -382,16 +146,40 @@ export function openPrintWindow(
 				<div class="signature-line"></div>
 				<p class="signature-name">${escapeHtml(opts.signatoryName)}</p>
 			</div>
-		</div>`
-			: ""
-	}
+		</div>`;
+}
 
-	<!-- FOOTER -->
-	<div class="print-footer">
+/** Footer dokumen. */
+function buildFooterHtml(dateStr: string): string {
+	return `<div class="print-footer">
 		<p>Dokumen ini dicetak secara otomatis oleh sistem Alizzah Manajemen</p>
 		<p>Tanggal cetak: ${dateStr}</p>
-	</div>
+	</div>`;
+}
 
+/**
+ * Bungkus body HTML menjadi dokumen cetak lengkap (head + style + script print).
+ * Hanya berisi CSS dan script; header/signature/footer disusun oleh pemanggil
+ * agar halaman tunggal dan halaman massal bisa berbagi style yang sama.
+ */
+function buildPrintDocument(
+	title: string,
+	bodyHtml: string,
+	pageCss: string,
+): string {
+	return `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${escapeHtml(title)}</title>
+<style>
+	${pageCss}
+	${PRINT_STYLES}
+</style>
+</head>
+<body>
+	${bodyHtml}
 	<script>
 		// Tunggu semua gambar dimuat, lalu cetak
 		var images = document.querySelectorAll('img');
@@ -420,7 +208,10 @@ export function openPrintWindow(
 	</script>
 </body>
 </html>`;
+}
 
+/** Buka dokumen HTML di jendela baru dan picu dialog cetak. */
+function writePrintDocument(fullHtml: string): void {
 	const printWindow = window.open("", "_blank");
 	if (!printWindow) {
 		alert(
@@ -431,6 +222,83 @@ export function openPrintWindow(
 
 	printWindow.document.write(fullHtml);
 	printWindow.document.close();
+}
+
+/**
+ * Membuka jendela print baru dengan konten HTML dan memicu dialog cetak browser.
+ *
+ * @param innerHtml - Konten HTML yang akan dicetak (hanya bagian body, tanpa <body> tag)
+ * @param options - Konfigurasi print (logo, nama sekolah, dll)
+ */
+export function openPrintWindow(
+	innerHtml: string,
+	options: PrintOptions = {},
+): void {
+	const opts = resolveOptions(options);
+	const dateStr = printDateString();
+
+	const bodyHtml = `${buildHeaderHtml(opts)}
+
+	${innerHtml}
+
+	${buildSignatureHtml(opts)}
+
+	${buildFooterHtml(dateStr)}`;
+
+	writePrintDocument(
+		buildPrintDocument(opts.title, bodyHtml, buildPageCss(opts)),
+	);
+}
+
+export interface BulkPrintPage {
+	/** Konten HTML halaman (tanpa header/tanda tangan/footer — ditambahkan otomatis). */
+	html: string;
+}
+
+/**
+ * Cetak dokumen multi-halaman, SATU halaman per item, masing-masing dengan
+ * header sekolah dan blok tanda tangan sendiri (dipakai untuk cetak tagihan
+ * massal agar setiap lembar siswa bisa dipisah dan dibagikan).
+ *
+ * Berbeda dengan {@link openPrintWindow} yang hanya memasang header di awal
+ * dokumen, setiap halaman di sini dapat berdiri sendiri.
+ */
+export function openBulkPrintWindow(
+	pages: BulkPrintPage[],
+	options: PrintOptions = {},
+): void {
+	if (pages.length === 0) return;
+
+	const opts = resolveOptions(options);
+	const dateStr = printDateString();
+
+	const bodyHtml = pages
+		.map(
+			(page) => `<section class="print-page">
+	${buildHeaderHtml(opts)}
+
+	${page.html}
+
+	${buildSignatureHtml(opts)}
+
+	${buildFooterHtml(dateStr)}
+</section>`,
+		)
+		.join("\n");
+
+	writePrintDocument(
+		buildPrintDocument(opts.title, bodyHtml, buildPageCss(opts)),
+	);
+}
+
+/** Aturan @page per-dokumen (ukuran, orientasi, margin). */
+function buildPageCss(opts: ResolvedPrintOptions): string {
+	return `@page { size: ${opts.pageSize} ${opts.orientation}; margin: ${opts.margin}; }`;
+}
+
+/** Escape teks agar aman disisipkan ke HTML dokumen cetak. */
+export function escapePrintText(str: unknown): string {
+	return escapeHtml(str == null ? "" : String(str));
 }
 
 /** Escape HTML entities */
@@ -449,3 +317,227 @@ function escapeAttr(str: string): string {
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;");
 }
+
+const PRINT_STYLES = `*, *::before, *::after {
+			box-sizing: border-box;
+			margin: 0;
+			padding: 0;
+		}
+		body {
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+			font-size: 12px;
+			color: #1f2937;
+			line-height: 1.6;
+			-webkit-print-color-adjust: exact;
+			print-color-adjust: exact;
+		}
+
+		/* ===== HEADER ===== */
+		.print-header {
+			display: flex;
+			align-items: center;
+			gap: 16px;
+			border-bottom: 2px solid #1f2937;
+			padding-bottom: 12px;
+			margin-bottom: 20px;
+		}
+		.print-header .logo {
+			width: 56px;
+			height: 56px;
+			object-fit: contain;
+			flex-shrink: 0;
+		}
+		.print-header .header-text {
+			flex: 1;
+		}
+		.print-header h1 {
+			font-size: 16px;
+			font-weight: 700;
+			letter-spacing: 0.5px;
+			margin-bottom: 2px;
+			color: #111827;
+		}
+		.print-header .subtitle {
+			font-size: 11px;
+			color: #6b7280;
+			margin-top: 2px;
+		}
+
+		/* ===== TABLES ===== */
+		table {
+			width: 100%;
+			border-collapse: collapse;
+			margin-bottom: 16px;
+		}
+		table thead th {
+			text-align: left;
+			font-size: 11px;
+			font-weight: 600;
+			padding: 7px 8px;
+			border-bottom: 2px solid #1f2937;
+			background-color: #f9fafb;
+			color: #111827;
+			white-space: nowrap;
+		}
+		table tbody td {
+			padding: 6px 8px;
+			border-bottom: 1px solid #e5e7eb;
+			font-size: 11px;
+			vertical-align: top;
+		}
+		table tfoot td {
+			padding: 8px;
+			font-size: 11px;
+			font-weight: 600;
+		}
+		table .border-t-foot {
+			border-top: 2px solid #1f2937;
+		}
+
+		/* ===== UTILITIES ===== */
+		.text-right  { text-align: right; }
+		.text-center { text-align: center; }
+		.text-left   { text-align: left; }
+		.font-bold   { font-weight: 700; }
+		.font-mono   { font-family: "SF Mono", "Fira Code", "Fira Mono", "Roboto Mono", monospace; }
+		.text-sm     { font-size: 10px; }
+		.text-base   { font-size: 12px; }
+		.text-lg     { font-size: 14px; }
+		.text-xl     { font-size: 16px; }
+		.text-gray   { color: #6b7280; }
+		.text-red    { color: #dc2626; }
+		.text-green  { color: #16a34a; }
+		.text-amber  { color: #d97706; }
+		.bg-red-50   { background-color: #fef2f2; }
+		.bg-green-50 { background-color: #f0fdf4; }
+		.bg-amber-50 { background-color: #fffbeb; }
+		.bg-gray-50  { background-color: #f9fafb; }
+		.uppercase   { text-transform: uppercase; }
+		.letter-spacing { letter-spacing: 0.5px; }
+
+		.mb-2  { margin-bottom: 8px; }
+		.mb-4  { margin-bottom: 16px; }
+		.mb-6  { margin-bottom: 24px; }
+		.mt-2  { margin-top: 8px; }
+		.mt-4  { margin-top: 16px; }
+		.mt-8  { margin-top: 32px; }
+		.mr-2  { margin-right: 8px; }
+		.p-2  { padding: 8px; }
+		.p-4  { padding: 16px; }
+		.py-2 { padding-top: 8px; padding-bottom: 8px; }
+		.py-3 { padding-top: 12px; padding-bottom: 12px; }
+		.px-3 { padding-left: 12px; padding-right: 12px; }
+
+		.rounded { border-radius: 4px; }
+		.border { border: 1px solid #e5e7eb; }
+		.border-b { border-bottom: 1px solid #e5e7eb; }
+		.border-t { border-top: 1px solid #e5e7eb; }
+		.border-b-2 { border-bottom: 2px solid #1f2937; }
+
+		.inline-block { display: inline-block; }
+
+		.grid-2 {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			gap: 16px;
+		}
+		.grid-3 {
+			display: grid;
+			grid-template-columns: 1fr 1fr 1fr;
+			gap: 12px;
+		}
+
+		.badge {
+			display: inline-block;
+			padding: 2px 8px;
+			border-radius: 9999px;
+			font-size: 10px;
+			font-weight: 600;
+		}
+		.badge-success { background: #dcfce7; color: #166534; }
+		.badge-warning { background: #fef3c7; color: #92400e; }
+		.badge-danger  { background: #fee2e2; color: #991b1b; }
+
+		.space-y-1 > * + * { margin-top: 4px; }
+		.space-y-2 > * + * { margin-top: 8px; }
+		.gap-x-8 > * + * { margin-left: 0; }
+
+		/* ===== SIGNATURE ===== */
+		.signature-section {
+			display: flex;
+			justify-content: flex-end;
+			margin-top: 48px;
+			margin-bottom: 16px;
+		}
+		.signature-box {
+			text-align: center;
+			min-width: 180px;
+		}
+		.signature-label {
+			font-size: 11px;
+			color: #374151;
+			margin-bottom: 2px;
+		}
+		.signature-title {
+			font-size: 11px;
+			font-weight: 600;
+			color: #1f2937;
+			margin-bottom: 24px;
+		}
+		.signature-img-wrapper {
+			display: inline-block;
+			margin-bottom: 4px;
+		}
+		.signature-img {
+			max-width: 140px;
+			max-height: 60px;
+			object-fit: contain;
+		}
+		.signature-placeholder {
+			height: 60px;
+		}
+		.signature-line {
+			width: 100%;
+			border-bottom: 1px solid #1f2937;
+			margin: 8px 0 4px;
+		}
+		.signature-name {
+			font-size: 11px;
+			font-weight: 600;
+			color: #1f2937;
+			margin-top: 4px;
+		}
+
+		/* ===== FOOTER ===== */
+		.print-footer {
+			margin-top: 40px;
+			padding-top: 16px;
+			border-top: 1px solid #d1d5db;
+			text-align: center;
+			font-size: 10px;
+			color: #9ca3af;
+		}
+
+		/* ===== IMAGE HANDLING ===== */
+		img {
+			max-width: 100%;
+			height: auto;
+		}
+		img.logo {
+			/* Logo tidak boleh pecah saat print */
+			image-rendering: auto;
+		}
+
+		/* ===== PAGE BREAK CONTROL ===== */
+		.break-before { page-break-before: always; }
+		.break-after  { page-break-after: always; }
+		.break-inside-avoid { page-break-inside: avoid; }
+
+		/* Setiap halaman massal dipisah; halaman terakhir tidak perlu break. */
+		.print-page { break-after: page; page-break-after: always; }
+		.print-page:last-child { break-after: auto; page-break-after: auto; }
+
+		/* ===== RESPONSIVE PRINT ===== */
+		@media print {
+			body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+		}`;

@@ -266,7 +266,7 @@ func (s *daycareEnrollmentService) Update(id uint, req dto.CreateDaycareEnrollme
 			// Regular: tulis ulang item daycare bulan-bulan yang sudah punya tagihan
 			// memakai tarif slot/age_group baru. Ini mengganti item lama (bukan
 			// menambah item baru) sehingga tagihan tidak menumpuk saat slot berubah.
-			if err := s.invoiceGen.ResyncRegularDaycareFrom(de.StudentID, de.AcademicYearID, fromMonth, fromYear); err != nil {
+			if err := s.invoiceGen.ResyncRegularDaycareFrom(de.StudentID, de.AcademicYearID, fromMonth, fromYear, categoryChanged); err != nil {
 				return nil, fmt.Errorf("gagal menyinkronkan tagihan daycare: %w", err)
 			}
 		}

@@ -28,7 +28,11 @@ type InvoiceGenerateService interface {
 	// pada invoice bulanan yang sudah punya tagihan daycare, mulai bulan tertentu.
 	// Dipakai saat time_slot/age_group enrollment regular berubah agar item lama
 	// diganti (bukan ditambah) dengan tarif baru.
-	ResyncRegularDaycareFrom(studentID, academicYearID, fromMonth, fromYear uint) error
+	//
+	// categoryChanged=true saat paket berubah (mis. premium → regular). Untuk
+	// bulan yang belum punya data kehadiran, tagihan paket lama yang belum dibayar
+	// tetap dihapus karena paket tersebut sudah tidak berlaku.
+	ResyncRegularDaycareFrom(studentID, academicYearID, fromMonth, fromYear uint, categoryChanged bool) error
 	DeleteDaycareInitial(studentID, academicYearID uint) error
 	SyncDaycareMonthlyInvoices() (*dto.DaycareSyncResult, error)
 	RecalculateInfaqHarian(classGroupID, month, year uint) error
@@ -2456,10 +2460,16 @@ func (s *invoiceGenerateService) RemoveDaycareFromFutureInvoices(studentID uint,
 // daycare. Dipakai saat time_slot/age_group enrollment regular berubah: item
 // lama diganti dengan tarif baru, bukan ditambah sehingga menumpuk.
 // Invoice yang belum punya item daycare tidak disentuh (menunggu generate admin).
-func (s *invoiceGenerateService) ResyncRegularDaycareFrom(studentID, academicYearID, fromMonth, fromYear uint) error {
+func (s *invoiceGenerateService) ResyncRegularDaycareFrom(studentID, academicYearID, fromMonth, fromYear uint, categoryChanged bool) error {
 	invoices, err := s.invoiceRepo.FindMonthlyByStudentFromMonth(studentID, fromMonth, fromYear)
 	if err != nil {
 		return err
+	}
+
+	newSPDName := s.resolveRegularSPDName(studentID, academicYearID)
+	var spdNames []string
+	if feeConfig, err := s.feeConfigRepo.FindByAcademicYearID(academicYearID); err == nil && feeConfig != nil {
+		spdNames, _ = s.daycareSPDItemNames(feeConfig.ID)
 	}
 
 	for _, inv := range invoices {
@@ -2473,13 +2483,45 @@ func (s *invoiceGenerateService) ResyncRegularDaycareFrom(studentID, academicYea
 		if !hasItems {
 			continue
 		}
+
 		// Tanpa data kehadiran, rewrite tidak bisa menghitung nominal yang benar.
-		// Lewati agar tagihan lama tidak hilang; admin tetap bisa generate manual.
 		values := s.daycareAttendanceValues(studentID, *inv.Month, *inv.Year)
 		if !values.hasData {
-			log.Printf("[Daycare SPD] Resync: lewati %d/%d (tidak ada data kehadiran)", *inv.Month, *inv.Year)
+			if !categoryChanged {
+				// Perubahan slot/age group dengan paket sama: tagihan lama dipertahankan
+				// agar tidak hilang; admin tetap bisa generate manual.
+				log.Printf("[Daycare SPD] Resync: lewati %d/%d (tidak ada data kehadiran)", *inv.Month, *inv.Year)
+				continue
+			}
+			// Paket berubah dan bulan ini belum punya dasar perhitungan untuk paket
+			// baru: tagihan paket lama yang belum dibayar tidak boleh terus ditagihkan.
+			// Riwayat pembayaran (paid_amount > 0) tetap utuh.
+			if newSPDName != "" {
+				if _, err := s.freezeOldPackageDaycareCredits(inv.ID, spdNames, newSPDName); err != nil {
+					return fmt.Errorf("gagal menyiapkan tagihan daycare bulan %d/%d: %w", *inv.Month, *inv.Year, err)
+				}
+			}
+			if err := s.deleteUnpaidDaycareSPDItems(inv.ID, spdNames); err != nil {
+				return fmt.Errorf("gagal menghapus tagihan paket lama bulan %d/%d: %w", *inv.Month, *inv.Year, err)
+			}
+			if err := s.recalculateInvoiceTotal(inv.ID); err != nil {
+				return err
+			}
+			log.Printf("[Daycare SPD] Paket berubah: tagihan paket lama %d/%d dihapus (belum ada kehadiran)", *inv.Month, *inv.Year)
 			continue
 		}
+
+		// Item paket lama yang sudah (parsial) dibayar: sisa tagihannya dihentikan,
+		// lalu nominal yang sudah dibayar dikreditkan ke tagihan paket baru.
+		// Riwayat pembayaran (paid_amount) tidak diubah sama sekali.
+		var credit float64
+		if newSPDName != "" {
+			credit, err = s.freezeOldPackageDaycareCredits(inv.ID, spdNames, newSPDName)
+			if err != nil {
+				return fmt.Errorf("gagal menyiapkan kredit daycare bulan %d/%d: %w", *inv.Month, *inv.Year, err)
+			}
+		}
+
 		if err := s.GenerateDaycareMonthlyInvoices(dto.GenerateDaycareMonthlyParams{
 			StudentID:      studentID,
 			AcademicYearID: academicYearID,
@@ -2488,8 +2530,162 @@ func (s *invoiceGenerateService) ResyncRegularDaycareFrom(studentID, academicYea
 		}); err != nil {
 			return fmt.Errorf("gagal sync daycare bulan %d/%d: %w", *inv.Month, *inv.Year, err)
 		}
+
+		if credit > 0 && newSPDName != "" {
+			if err := s.applyDaycareCredit(inv.ID, credit, newSPDName); err != nil {
+				return fmt.Errorf("gagal menerapkan kredit daycare bulan %d/%d: %w", *inv.Month, *inv.Year, err)
+			}
+			if err := s.recalculateInvoiceTotal(inv.ID); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// resolveRegularSPDName mengembalikan nama fee item SPD regular yang berlaku
+// untuk enrollment aktif saat ini. Dipakai untuk memisahkan item paket lama
+// (yang perlu dikreditkan) dari item paket baru (yang sudah ditangani upsert).
+func (s *invoiceGenerateService) resolveRegularSPDName(studentID, academicYearID uint) string {
+	de, err := s.daycareRepo.FindActiveByStudentID(studentID, academicYearID)
+	if err != nil || de == nil || de.Category != "regular" {
+		return ""
+	}
+	feeConfig, err := s.feeConfigRepo.FindByAcademicYearID(academicYearID)
+	if err != nil || feeConfig == nil {
+		return ""
+	}
+	item, err := s.feeConfigItemRepo.FindByItemKey(feeConfig.ID, buildDaycareSPDKey("regular", de.TimeSlot, de.AgeGroup), "all", "all")
+	if err != nil || item == nil {
+		return ""
+	}
+	return item.Name
+}
+
+// freezeOldPackageDaycareCredits menysuaikan item SPD daycare paket lama yang
+// sudah terbayar sebagian: nominal item dipangkas ke paid_amount agar sisa
+// tagihan paket lama tidak menagih ganda setelah paket berganti, sedangkan
+// paid_amount dan riwayat pembayaran tetap utuh. Total yang sudah dibayar pada
+// item paket lama dikembalikan sebagai kredit untuk tagihan paket baru.
+//
+// Item yang namanya cocok dengan SPD paket baru sengaja dilewati karena
+// upsertDaycareAttendanceItem sudah memperhitungkan paid_amount-nya sendiri.
+func (s *invoiceGenerateService) freezeOldPackageDaycareCredits(invoiceID uint, spdNames []string, newSPDName string) (float64, error) {
+	if len(spdNames) == 0 {
+		return 0, nil
+	}
+	items, err := s.invoiceItemRepo.FindByInvoiceID(invoiceID)
+	if err != nil {
+		return 0, err
+	}
+
+	newSPDNames := []string{newSPDName}
+	var credit float64
+	changed := false
+	for _, item := range items {
+		if item.Category != "daycare" || item.PaidAmount <= 0 {
+			continue
+		}
+		if !matchesFeeItemName(item.Name, spdNames) {
+			continue
+		}
+		if matchesFeeItemName(item.Name, newSPDNames) {
+			continue
+		}
+
+		credit += item.PaidAmount
+		if item.Amount > item.PaidAmount {
+			if err := s.invoiceItemRepo.UpdateAmount(item.ID, item.PaidAmount); err != nil {
+				return 0, err
+			}
+			if err := s.invoiceItemRepo.UpdatePaidAmount(item.ID, item.PaidAmount, "paid"); err != nil {
+				return 0, err
+			}
+			changed = true
+		}
+	}
+
+	if changed {
+		if err := s.recalculateInvoiceTotal(invoiceID); err != nil {
+			return 0, err
+		}
+	}
+	return credit, nil
+}
+
+// applyDaycareCredit mengurangi tagihan SPD paket baru dengan nominal yang sudah
+// dibayar pada paket lama, sehingga total bulan tersebut tetap sama dengan tarif
+// paket baru dan pembayaran sebelumnya tidak hilang.
+func (s *invoiceGenerateService) applyDaycareCredit(invoiceID uint, credit float64, newSPDName string) error {
+	if credit <= 0 || newSPDName == "" {
+		return nil
+	}
+	items, err := s.invoiceItemRepo.FindByInvoiceID(invoiceID)
+	if err != nil {
+		return err
+	}
+
+	newSPDNames := []string{newSPDName}
+	for _, item := range items {
+		if credit <= 0 {
+			break
+		}
+		if item.Category != "daycare" || item.PaidAmount > 0 {
+			continue
+		}
+		if !matchesFeeItemName(item.Name, newSPDNames) {
+			continue
+		}
+		if item.Amount <= credit {
+			credit -= item.Amount
+			if err := s.invoiceItemRepo.Delete(item.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := s.invoiceItemRepo.UpdateAmount(item.ID, item.Amount-credit); err != nil {
+			return err
+		}
+		credit = 0
+	}
+
+	// Kredit yang tersisa berarti pembayaran lama melebihi tagihan paket baru.
+	// Catat sebagai baris penyesuaian negatif agar kelebihan bayar terlihat di
+	// invoice dan tidak terus menagih paket lama.
+	if credit > 0 {
+		return s.ensureDaycareOverpaymentAdjustment(invoiceID, credit)
+	}
+	return nil
+}
+
+const daycareOverpaymentAdjustmentName = "Penyesuaian kelebihan bayar daycare"
+
+// ensureDaycareOverpaymentAdjustment membuat/menyegarkan baris penyesuaian
+// negatif (kategori `adjustment`) untuk kelebihan bayar daycare. Item ini tidak
+// menagihkan apa pun (status lunas), tidak menyentuh riwayat pembayaran, dan
+// boleh dihapus admin jika kelebihan sudah diselesaikan di luar sistem.
+func (s *invoiceGenerateService) ensureDaycareOverpaymentAdjustment(invoiceID uint, excess float64) error {
+	items, err := s.invoiceItemRepo.FindByInvoiceID(invoiceID)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.Category == "adjustment" && item.Name == daycareOverpaymentAdjustmentName {
+			if item.Amount != -excess {
+				return s.invoiceItemRepo.UpdateAmount(item.ID, -excess)
+			}
+			return nil
+		}
+	}
+
+	return s.invoiceItemRepo.BulkCreateNonMandatoryItems([]model.InvoiceItem{{
+		InvoiceID:      invoiceID,
+		Name:           daycareOverpaymentAdjustmentName,
+		Category:       "adjustment",
+		OffsetCategory: "daycare",
+		Amount:         -excess,
+		Status:         "paid",
+	}})
 }
 
 // hasMutableDaycareItems memeriksa apakah invoice masih punya item daycare yang
@@ -2513,21 +2709,46 @@ func (s *invoiceGenerateService) hasMutableDaycareItems(invoiceID uint) (bool, e
 
 // DeleteDaycareInitial menghapus invoice daycare_initial beserta item-nya.
 // Dipanggil saat enrollment daycare di-downgrade dari premium ke regular.
+//
+// Invoice yang sudah atau parsial dibayar TIDAK dihapus: perubahan/downgrade
+// paket tidak boleh mengubah riwayat tagihan yang sudah dibayar. Yang perlu
+// dihentikan hanyalah penagihan Biaya Awal ke depan, dan itu cukup dengan
+// menghapus invoice yang belum punya pembayaran sama sekali.
 func (s *invoiceGenerateService) DeleteDaycareInitial(studentID, academicYearID uint) error {
+	var invoices []model.Invoice
+	if err := s.db.Where("student_id = ? AND academic_year_id = ? AND type = ?",
+		studentID, academicYearID, "daycare_initial").
+		Find(&invoices).Error; err != nil {
+		return err
+	}
+
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		// Hapus invoice items dulu
-		if err := tx.Where("invoice_id IN (SELECT id FROM invoices WHERE student_id = ? AND academic_year_id = ? AND type = ?)",
-			studentID, academicYearID, "daycare_initial").
-			Delete(&model.InvoiceItem{}).Error; err != nil {
-			return err
+		for _, inv := range invoices {
+			// Lindungi riwayat pembayaran: cek header invoice maupun item,
+			// karena bisa saja paid_amount invoice belum tersinkron.
+			var paidItems int64
+			if err := tx.Model(&model.InvoiceItem{}).
+				Where("invoice_id = ? AND paid_amount > 0", inv.ID).
+				Count(&paidItems).Error; err != nil {
+				return err
+			}
+			if inv.PaidAmount > 0 || paidItems > 0 {
+				log.Printf("[Daycare] DeleteDaycareInitial: skip invoice %d student=%d (sudah dibayar %.0f, %d item berbayar) — riwayat pembayaran dipertahankan",
+					inv.ID, studentID, inv.PaidAmount, paidItems)
+				continue
+			}
+
+			if err := tx.Where("invoice_id = ?", inv.ID).Delete(&model.InvoiceItem{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("invoice_id = ?", inv.ID).Delete(&model.InvoiceInstallment{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Delete(&model.Invoice{}, inv.ID).Error; err != nil {
+				return err
+			}
+			log.Printf("[Daycare] DeleteDaycareInitial: hapus invoice %d student=%d (unpaid)", inv.ID, studentID)
 		}
-		// Hapus invoice
-		if err := tx.Where("student_id = ? AND academic_year_id = ? AND type = ?",
-			studentID, academicYearID, "daycare_initial").
-			Delete(&model.Invoice{}).Error; err != nil {
-			return err
-		}
-		log.Printf("[Daycare] DeleteDaycareInitial: student=%d ay=%d", studentID, academicYearID)
 		return nil
 	})
 }

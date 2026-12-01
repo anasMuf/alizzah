@@ -82,15 +82,17 @@ type InvoiceItemResponse struct {
 
 // Request — Add Item
 type AddInvoiceItemRequest struct {
-	Name     string  `json:"name" validate:"required,max=100"`
-	Category string  `json:"category" validate:"required"`
-	Amount   float64 `json:"amount" validate:"required,min=1"`
+	Name     string `json:"name" validate:"required,max=100"`
+	Category string `json:"category" validate:"required"`
+	// Amount boleh negatif HANYA untuk kategori "adjustment" (baris penyesuaian).
+	// Validasi tanda dilakukan di service karena bergantung pada kategori.
+	Amount float64 `json:"amount" validate:"required"`
 }
 
-// Request — Update Item
 type UpdateInvoiceItemRequest struct {
-	Name              string  `json:"name" validate:"required,max=100"`
-	Amount            float64 `json:"amount" validate:"required,min=1"`
+	Name string `json:"name" validate:"required,max=100"`
+	// Amount boleh negatif bila item yang diubah berkategori "adjustment".
+	Amount            float64 `json:"amount" validate:"required"`
 	KoperasiVariantID *uint   `json:"koperasi_variant_id,omitempty"`
 }
 

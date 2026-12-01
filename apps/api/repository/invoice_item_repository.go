@@ -21,6 +21,9 @@ type InvoiceItemRepository interface {
 	BulkCreateNonMandatoryItems(items []model.InvoiceItem) error
 	Update(item *model.InvoiceItem) error
 	UpdatePaidAmount(id uint, paidAmount float64, status string) error
+	// UpdateAmount mengubah nominal item tanpa menyentuh paid_amount, sehingga
+	// riwayat pembayaran tetap utuh saat tagihan disesuaikan.
+	UpdateAmount(id uint, amount float64) error
 	Delete(id uint) error
 	DeleteByInvoiceID(invoiceID uint) error
 	HasPayments(id uint) (bool, error)
@@ -109,6 +112,17 @@ func (r *invoiceItemRepository) UpdatePaidAmount(id uint, paidAmount float64, st
 		"paid_amount": paidAmount,
 		"status":      status,
 	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (r *invoiceItemRepository) UpdateAmount(id uint, amount float64) error {
+	result := r.db.Model(&model.InvoiceItem{}).Where("id = ?", id).Update("amount", amount)
 	if result.Error != nil {
 		return result.Error
 	}

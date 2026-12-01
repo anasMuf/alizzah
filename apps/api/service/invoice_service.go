@@ -426,7 +426,19 @@ func (s *invoiceService) AddItem(invoiceID uint, req dto.AddInvoiceItemRequest) 
 		return nil, errors.New("Invoice tidak ditemukan")
 	}
 
-	if invoice.Status == "paid" {
+	// Baris penyesuaian (adjustment) boleh negatif dan boleh ditambahkan ke
+	// invoice yang sudah lunas — dipakai untuk mencatat potongan/kelebihan bayar
+	// tanpa mengubah riwayat pembayaran.
+	isAdjustment := req.Category == "adjustment"
+	if isAdjustment {
+		if req.Amount == 0 {
+			return nil, errors.New("Nominal penyesuaian tidak boleh 0")
+		}
+	} else if req.Amount <= 0 {
+		return nil, errors.New("Nominal item harus lebih dari 0")
+	}
+
+	if invoice.Status == "paid" && !isAdjustment {
 		return nil, errors.New("Tidak bisa menambahkan item ke invoice yang sudah lunas")
 	}
 
@@ -446,8 +458,24 @@ func (s *invoiceService) AddItem(invoiceID uint, req dto.AddInvoiceItemRequest) 
 		Amount:      req.Amount,
 		IsMandatory: false,
 	}
+	if isAdjustment {
+		// Seperti item dispensasi: tidak ditagihkan (bukan piutang), statusnya
+		// langsung lunas agar invoice tidak tertahan di status partial.
+		item.Status = "paid"
+	}
 
-	if err := s.itemRepo.Create(item); err != nil {
+	if isAdjustment {
+		// GORM mengabaikan bool false yang punya default DB; paksa non-mandatory
+		// agar baris penyesuaian tetap bisa dihapus admin bila perlu.
+		if err := s.itemRepo.BulkCreateNonMandatoryItems([]model.InvoiceItem{*item}); err != nil {
+			return nil, err
+		}
+		var saved model.InvoiceItem
+		if err := s.db.Where("invoice_id = ? AND name = ? AND category = ?", invoiceID, req.Name, req.Category).First(&saved).Error; err != nil {
+			return nil, err
+		}
+		item = &saved
+	} else if err := s.itemRepo.Create(item); err != nil {
 		return nil, err
 	}
 
@@ -471,6 +499,15 @@ func (s *invoiceService) UpdateItem(invoiceID, itemID uint, req dto.UpdateInvoic
 
 	if item.PaidAmount > 0 {
 		return nil, errors.New("Item sudah sebagian dibayar, tidak bisa diubah")
+	}
+
+	// Hanya baris penyesuaian yang boleh bernilai negatif.
+	if item.Category == "adjustment" {
+		if req.Amount == 0 {
+			return nil, errors.New("Nominal penyesuaian tidak boleh 0")
+		}
+	} else if req.Amount <= 0 {
+		return nil, errors.New("Nominal item harus lebih dari 0")
 	}
 
 	item.Name = req.Name

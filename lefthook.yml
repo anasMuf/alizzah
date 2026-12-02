@@ -1,4 +1,12 @@
 # https://lefthook.dev/configuration/
+commit-msg:
+  commands:
+    commitlint:
+      run: pnpm exec commitlint --edit {1}
+      skip:
+        - merge
+        - rebase
+
 pre-commit:
   parallel: true
   commands:

@@ -352,16 +352,53 @@ func TestSetMonthDays_RejectsMonthOutsideEnrollment(t *testing.T) {
 	assert.Equal(t, 0, countExclusionMonths(t, db, fx.StudentID, fx.FacilityID))
 }
 
-func TestSetMonthDays_DaysRejectedWhenNoItemForMonth(t *testing.T) {
+func TestGetStudentsByFacility_DefaultZeroDaysWithoutItem(t *testing.T) {
 	db := setupBillingExclusionInvoiceTestDB(t)
 	fx := seedMonthDaysFixture(t, db)
 	svc := newFacilityZoneSvc(t, db)
 
-	// Oktober 2025 punya invoice tapi belum punya item fasilitas; bulan ini juga
-	// belum ter-skip → tidak ada yang bisa diset jumlah harinya.
-	_, err := svc.SetMonthDays(fx.StudentID, fx.SFID, dto.UpdateFacilityMonthDaysRequest{Month: 10, Year: 2025, Days: daysPtr(20)})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Belum ada tagihan fasilitas")
+	// Oktober punya invoice tetapi belum ada item fasilitas (default 0 hari).
+	res, err := svc.GetStudentsByFacility(fx.FacilityID, dto.FacilityStudentQueryParams{
+		AcademicYearID: fx.AcademicYear.ID, Month: 10, Year: 2025, Limit: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Data, 1)
+
+	row := res.Data[0]
+	require.NotNil(t, row.CurrentMonthDays, "default hari harus 0, bukan kosong")
+	assert.Equal(t, uint(0), *row.CurrentMonthDays)
+	require.NotNil(t, row.InvoiceID, "invoice ada sehingga baris harus bisa diedit")
+	assert.Nil(t, row.InvoiceItemID, "item belum dibuat untuk default 0 hari")
+}
+
+func TestSetMonthDays_CreatesItemWhenMissing(t *testing.T) {
+	db := setupBillingExclusionInvoiceTestDB(t)
+	fx := seedMonthDaysFixture(t, db)
+	svc := newFacilityZoneSvc(t, db)
+
+	// Oktober 2025 punya invoice tapi belum punya item fasilitas — kondisi
+	// default ketika jumlah hari = 0. Mengisi 7 hari harus membuat item baru.
+	inv := findMonthlyInvoice(t, db, fx.StudentID, 10, 2025)
+	count, _ := countInvoiceItems(t, db, inv.ID, "facility")
+	require.Equal(t, int64(0), count)
+
+	resp, err := svc.SetMonthDays(fx.StudentID, fx.SFID, dto.UpdateFacilityMonthDaysRequest{Month: 10, Year: 2025, Days: daysPtr(7)})
+	require.NoError(t, err)
+	require.NotNil(t, resp.InvoiceItemID)
+	assert.Equal(t, uint(7), resp.Days)
+
+	var item model.InvoiceItem
+	require.NoError(t, db.First(&item, *resp.InvoiceItemID).Error)
+	require.NotNil(t, item.Quantity)
+	assert.Equal(t, uint(7), *item.Quantity)
+	assert.Equal(t, 350000.0, item.Amount)
+	assert.Equal(t, "Antar Jemput (7 hari)", item.Name)
+	require.NotNil(t, item.FacilityID)
+	assert.Equal(t, fx.FacilityID, *item.FacilityID)
+
+	var reloaded model.Invoice
+	require.NoError(t, db.First(&reloaded, inv.ID).Error)
+	assert.Equal(t, 350000.0, reloaded.TotalAmount, "total invoice harus dihitung ulang")
 }
 
 func TestSetMonthDays_RestoresSkipWhenUpdateAfterUnskipFails(t *testing.T) {

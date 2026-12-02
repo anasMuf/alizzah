@@ -674,7 +674,8 @@ function FacilityDetailPage() {
 							<span className="font-medium text-indigo-600">
 								{currentMonthLabel}
 							</span>
-							). Untuk mengatur jumlah hari di bulan lain, gunakan tab{" "}
+							). Default <span className="font-medium">0</span> berarti belum
+							ditagih. Untuk mengatur jumlah hari di bulan lain, gunakan tab{" "}
 							<span className="font-medium text-indigo-600">
 								Jumlah Hari Bulanan
 							</span>
@@ -1247,7 +1248,7 @@ function FacilityMonthlyDaysTab({
 			setRows(list);
 			const init: Record<number, number> = {};
 			for (const r of list) {
-				if (r.invoice_item_id != null || r.month_excluded) {
+				if (r.invoice_id != null || r.month_excluded) {
 					init[r.id] = r.month_excluded ? 0 : (r.current_month_days ?? 0);
 				}
 			}
@@ -1284,7 +1285,7 @@ function FacilityMonthlyDaysTab({
 
 	const changed = rows.filter(
 		(r) =>
-			(r.invoice_item_id != null || r.month_excluded) &&
+			(r.invoice_id != null || r.month_excluded) &&
 			draft[r.id] !== original[r.id],
 	);
 
@@ -1455,8 +1456,9 @@ function FacilityMonthlyDaysTab({
 				</h3>
 				<p className="text-sm text-gray-500">
 					Pilih bulan (boleh bulan lalu), lalu atur zona & jumlah hari yang
-					ditagihkan utk tiap siswa. Zona yang dipilih menjadi override utk
-					bulan itu; tanpa pilihan, mengikuti zona default di tab Pengaturan.
+					ditagihkan utk tiap siswa. Jumlah hari default 0 (belum ditagih) — isi
+					hari untuk mulai menagih. Zona yang dipilih menjadi override utk bulan
+					itu; tanpa pilihan, mengikuti zona default di tab Pengaturan.
 				</p>
 			</div>
 
@@ -1510,8 +1512,7 @@ function FacilityMonthlyDaysTab({
 							</thead>
 							<tbody className="divide-y divide-gray-100">
 								{rows.map((r) => {
-									const editable =
-										r.invoice_item_id != null || r.month_excluded;
+									const editable = r.invoice_id != null || r.month_excluded;
 									return (
 										<tr
 											key={r.id}
@@ -1587,7 +1588,7 @@ function FacilityMonthlyDaysTab({
 												) : (
 													<span
 														className="text-xs text-gray-300"
-														title="Belum ada item fasilitas pada tagihan bulan ini (di luar periode langganan atau tagihan belum dibuat)."
+														title="Tagihan bulan ini belum dibuat, atau fasilitas di luar periode langganan."
 													>
 														—
 													</span>

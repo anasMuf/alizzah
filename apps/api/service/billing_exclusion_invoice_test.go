@@ -695,9 +695,9 @@ func TestGenerateMonthly_SkipsExcludedFacility(t *testing.T) {
 	assert.Equal(t, 50000.0, total)
 }
 
-// --- Recalc hari efektif: item fasilitas per_day ikut di-update ---
+// --- Recalc hari efektif TIDAK menyentuh item fasilitas ---
 
-func TestRecalculateInfaqHarian_UpdatesFacilityPerDayItems(t *testing.T) {
+func TestRecalculateInfaqHarian_DoesNotTouchFacilityItems(t *testing.T) {
 	db := setupBillingExclusionInvoiceTestDB(t)
 	fx := seedExclusionInvoiceFixture(t, db)
 
@@ -709,16 +709,16 @@ func TestRecalculateInfaqHarian_UpdatesFacilityPerDayItems(t *testing.T) {
 		Month: 10, Year: 2025, TotalDays: 20, TotalMondays: 0, CreatedBy: 1,
 	}).Error)
 
-	// Item fasilitas per_day "0 hari" di invoice Oktober (simulasi dibuat sebelum
-	// hari efektif diset — tanpa recalc, akan tertulis 0 hari selamanya)
+	// Item fasilitas per_day 3 hari — TIDAK boleh ikut berubah saat hari efektif
+	// diubah, karena jumlah hari fasilitas kini diisi manual (default 0).
 	var inv model.Invoice
 	require.NoError(t, db.Where("student_id = ? AND month = ? AND year = ?", fx.StudentID, 10, 2025).First(&inv).Error)
 	fid := fx.FacilityID
-	qty := uint(0)
+	qty := uint(3)
 	up := 50000.0
 	require.NoError(t, db.Create(&model.InvoiceItem{
-		InvoiceID: inv.ID, Name: "Antar Jemput (0 hari)", Category: "facility",
-		Amount: 0, Quantity: &qty, UnitPrice: &up, IsMandatory: true, FacilityID: &fid,
+		InvoiceID: inv.ID, Name: "Antar Jemput (3 hari)", Category: "facility",
+		Amount: 150000, Quantity: &qty, UnitPrice: &up, IsMandatory: true, FacilityID: &fid,
 	}).Error)
 
 	gen := newTestInvoiceGen(t, db)
@@ -726,12 +726,12 @@ func TestRecalculateInfaqHarian_UpdatesFacilityPerDayItems(t *testing.T) {
 
 	var reloaded model.InvoiceItem
 	require.NoError(t, db.Where("invoice_id = ? AND category = ?", inv.ID, "facility").First(&reloaded).Error)
-	assert.Equal(t, uint(20), *reloaded.Quantity, "jumlah hari harus mengikuti hari efektif")
-	assert.Equal(t, 1000000.0, reloaded.Amount, "amount = unit_price × hari")
-	assert.Equal(t, "Antar Jemput (20 hari)", reloaded.Name)
+	assert.Equal(t, uint(3), *reloaded.Quantity, "jumlah hari fasilitas tidak boleh mengikuti hari efektif")
+	assert.Equal(t, 150000.0, reloaded.Amount)
+	assert.Equal(t, "Antar Jemput (3 hari)", reloaded.Name)
 }
 
-func TestRecalculateInfaqHarian_KeepsPaidFacilityItemWhenNewAmountBelow(t *testing.T) {
+func TestRecalculateInfaqHarian_KeepsPaidFacilityItem(t *testing.T) {
 	db := setupBillingExclusionInvoiceTestDB(t)
 	fx := seedExclusionInvoiceFixture(t, db)
 
@@ -745,19 +745,44 @@ func TestRecalculateInfaqHarian_KeepsPaidFacilityItemWhenNewAmountBelow(t *testi
 	var inv model.Invoice
 	require.NoError(t, db.Where("student_id = ? AND month = ? AND year = ?", fx.StudentID, 11, 2025).First(&inv).Error)
 	fid := fx.FacilityID
-	qty := uint(0)
+	qty := uint(12)
 	up := 50000.0
-	// Item sudah terlanjur dibayar 600.000 (12 hari × 50rb) padahal hari efektif baru 10
 	require.NoError(t, db.Create(&model.InvoiceItem{
-		InvoiceID: inv.ID, Name: "Antar Jemput (0 hari)", Category: "facility",
-		Amount: 0, PaidAmount: 600000, Status: "paid", Quantity: &qty, UnitPrice: &up, IsMandatory: true, FacilityID: &fid,
+		InvoiceID: inv.ID, Name: "Antar Jemput (12 hari)", Category: "facility",
+		Amount: 600000, PaidAmount: 600000, Status: "paid", Quantity: &qty, UnitPrice: &up, IsMandatory: true, FacilityID: &fid,
 	}).Error)
 
 	gen := newTestInvoiceGen(t, db)
 	require.NoError(t, gen.RecalculateInfaqHarian(cg.ID, 11, 2025))
 
-	// newAmount (500rb) < paidAmount (600rb) → item tidak boleh diubah
 	var reloaded model.InvoiceItem
 	require.NoError(t, db.Where("invoice_id = ? AND category = ?", inv.ID, "facility").First(&reloaded).Error)
-	assert.Equal(t, uint(0), *reloaded.Quantity, "item paid tidak boleh diturunkan")
+	assert.Equal(t, uint(12), *reloaded.Quantity, "item fasilitas tidak berubah oleh recalc hari efektif")
+	assert.Equal(t, 600000.0, reloaded.Amount)
+}
+
+// Fasilitas per_day tidak lagi diturunkan dari hari efektif saat generate.
+func TestGenerateMonthly_FacilityPerDayDefaultsToZero(t *testing.T) {
+	db := setupBillingExclusionInvoiceTestDB(t)
+	fx := seedExclusionBaseFixture(t, db, false) // belum ada invoice
+
+	// Jadikan item fasilitas per_day, lalu isi hari efektif bulan tsb.
+	require.NoError(t, db.Model(&model.FeeConfigItem{}).
+		Where("category = ?", "facility").
+		Update("unit", "per_day").Error)
+
+	var cg model.ClassGroup
+	require.NoError(t, db.First(&cg).Error)
+	require.NoError(t, db.Create(&model.EffectiveDay{
+		ClassGroupID: cg.ID, AcademicYearID: fx.AcademicYear.ID,
+		Month: 9, Year: 2025, TotalDays: 20, TotalMondays: 4, CreatedBy: 1,
+	}).Error)
+
+	gen := newTestInvoiceGen(t, db)
+	require.NoError(t, gen.GenerateMonthly(dtoGenerateMonthlyParams(fx.StudentID, fx.AcademicYear.ID, 9, 2025, nil)))
+
+	var inv model.Invoice
+	require.NoError(t, db.Where("student_id = ? AND month = ? AND year = ?", fx.StudentID, 9, 2025).First(&inv).Error)
+	count, _ := countInvoiceItems(t, db, inv.ID, "facility")
+	assert.Equal(t, int64(0), count, "item fasilitas per_day tidak dibuat otomatis (default 0 hari)")
 }

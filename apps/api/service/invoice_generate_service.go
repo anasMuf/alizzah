@@ -417,26 +417,17 @@ func (s *invoiceGenerateService) GenerateMonthly(params dto.GenerateMonthlyInvoi
 				facilityFeeItems, _ = s.feeConfigItemRepo.FindByItemKeys(feeConfig.ID, []string{facilityItemKey(sf.Facility.Name)})
 			}
 			for _, feeItem := range facilityFeeItems {
-				amount := feeItem.Amount
-				itemName := feeItem.Name
-				var qty *uint
-				var unitPx *float64
-
-				if feeItem.Unit == "per_day" && effectiveDays != nil {
-					totalDays := effectiveDays.TotalDays
-					amount = feeItem.Amount * float64(totalDays)
-					itemName = fmt.Sprintf("%s (%d hari)", feeItem.Name, totalDays)
-					qty = &totalDays
-					up := feeItem.Amount
-					unitPx = &up
+				// Fasilitas per-hari TIDAK lagi memakai hari efektif. Default 0
+				// (tidak ditagih) sampai admin mengisi jumlah hari di halaman
+				// fasilitas; item dibuat saat hari > 0 lewat SetMonthDays.
+				if feeItem.Unit == "per_day" {
+					continue
 				}
 
 				invoiceItems = append(invoiceItems, model.InvoiceItem{
-					Name:        itemName,
+					Name:        feeItem.Name,
 					Category:    "facility",
-					Amount:      amount,
-					Quantity:    qty,
-					UnitPrice:   unitPx,
+					Amount:      feeItem.Amount,
 					IsMandatory: true,
 					FacilityID:  &sf.FacilityID,
 				})
@@ -899,41 +890,6 @@ func (s *invoiceGenerateService) RecalculateInfaqHarian(classGroupID, month, yea
 					}
 				}
 
-				// Item fasilitas per-hari (per_day): hari efektif berubah → jumlah
-				// hari ikut di-update. Tanpa ini, item fasilitas yang dibuat sebelum
-				// hari efektif diset akan tertulis 0 hari selamanya (tidak ada recalc
-				// lain utk fasilitas). Item flat (quantity NULL) tidak disentuh.
-				if item.Category == "facility" && item.Quantity != nil && item.UnitPrice != nil {
-					newQuantity := effectiveDays.TotalDays
-					newAmount := *item.UnitPrice * float64(newQuantity)
-
-					// Nama dasar tanpa suffix " (N hari)" — ambil dari nama item saat ini
-					baseName := item.Name
-					if idx := strings.LastIndex(item.Name, " ("); idx > 0 {
-						baseName = item.Name[:idx]
-					}
-					newName := fmt.Sprintf("%s (%d hari)", baseName, newQuantity)
-
-					if item.PaidAmount == 0 {
-						item.Amount = newAmount
-						item.Quantity = &newQuantity
-						item.Name = newName
-						item.Status = "unpaid"
-						txItemRepo.Update(&item)
-						needsRecalc = true
-					} else if newAmount >= item.PaidAmount {
-						item.Amount = newAmount
-						item.Quantity = &newQuantity
-						item.Name = newName
-						if item.PaidAmount >= newAmount {
-							item.Status = "paid"
-						} else {
-							item.Status = "partial"
-						}
-						txItemRepo.Update(&item)
-						needsRecalc = true
-					}
-				}
 			}
 
 			if needsRecalc {
@@ -3019,37 +2975,17 @@ func (s *invoiceGenerateService) addFacilityItemToMonthly(studentID, month, year
 	}
 
 	for _, feeItem := range feeItems {
-		amount := feeItem.Amount
-		itemName := feeItem.Name
-		var qty *uint
-		var unitPx *float64
-
+		// Fasilitas per-hari tidak dibuat otomatis. Default 0 hari berarti tidak
+		// ada item sampai admin mengisinya; SetMonthDays yang membuat itemnya.
 		if feeItem.Unit == "per_day" {
-			enrollment, _ := s.enrollmentRepo.FindActiveByStudentID(studentID)
-			if enrollment != nil {
-				// Cek per rombel dulu, fallback ke per jenjang
-				ed, _ := s.effectiveDayRepo.FindByClassGroupMonthYear(enrollment.ClassGroupID, month, year)
-				if ed == nil || ed.ID == 0 {
-					ed, _ = s.effectiveDayRepo.FindByLevelMonthYear(enrollment.ClassGroup.Level, month, year)
-				}
-				if ed != nil && ed.ID != 0 {
-					totalDays := ed.TotalDays
-					amount = feeItem.Amount * float64(totalDays)
-					itemName = fmt.Sprintf("%s (%d hari)", feeItem.Name, totalDays)
-					qty = &totalDays
-					up := feeItem.Amount
-					unitPx = &up
-				}
-			}
+			continue
 		}
 
 		item := &model.InvoiceItem{
 			InvoiceID:   invoice.ID,
-			Name:        itemName,
+			Name:        feeItem.Name,
 			Category:    "facility",
-			Amount:      amount,
-			Quantity:    qty,
-			UnitPrice:   unitPx,
+			Amount:      feeItem.Amount,
 			IsMandatory: true,
 			FacilityID:  &facility.ID,
 		}

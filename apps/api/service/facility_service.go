@@ -589,8 +589,8 @@ func (s *studentFacilityService) SetMonthDays(studentID, sfID uint, req dto.Upda
 		}
 	} else {
 		// Jangan mencabut skip bila invoice bulan belum ada: tidak ada item yang
-		// bisa dipulihkan atau diubah ke jumlah hari yang diminta. Dengan guard ini
-		// exclusion tetap tersimpan dan generate berikutnya tetap tidak menagih.
+		// bisa dibuat/diubah. Dengan guard ini exclusion tetap tersimpan dan
+		// generate berikutnya tetap tidak menagih.
 		_, invoice := s.findFacilityMonthItemAndInvoice(sf, req.Month, req.Year)
 		excluded := s.isFacilityMonthExcluded(studentID, sf.FacilityID, req.Month, req.Year)
 		if invoice == nil {
@@ -600,26 +600,55 @@ func (s *studentFacilityService) SetMonthDays(studentID, sfID uint, req dto.Upda
 			return nil, errors.New("Belum ada tagihan fasilitas untuk bulan ini")
 		}
 
-		if err := s.exclSvc.UnskipFacilityMonth(studentID, sf.FacilityID, req.Month, req.Year); err != nil {
-			return nil, err
+		// Validasi tarif SEBELUM mengubah state (skip/unskip + create item).
+		// Default 0 hari tidak membuat item, jadi saat admin mengisi N hari item
+		// harus dibuat dari tarif zona efektif bulan tsb.
+		item := s.findFacilityMonthItem(sf, req.Month, req.Year)
+		var feeItem *model.FeeConfigItem
+		if item == nil || item.UnitPrice == nil {
+			feeItem = s.monthFacilityFeeItem(sf, req.Month, req.Year)
+			if feeItem == nil {
+				return nil, errors.New("Tarif fasilitas untuk bulan ini tidak ditemukan")
+			}
+			if feeItem.Unit != "per_day" {
+				return nil, utility.NewUnprocessableError("Fasilitas ini bertarif flat (bukan per hari) — jumlah hari tidak berlaku")
+			}
 		}
 
-		// Ambil ulang: item mungkin baru dipulihkan oleh pencabutan skip.
-		item := s.findFacilityMonthItem(sf, req.Month, req.Year)
-		if item == nil {
-			return nil, s.rollbackMonthDaysUnskip(studentID, sf.FacilityID, req.Month, req.Year, errors.New("Belum ada tagihan fasilitas untuk bulan ini"))
-		}
-		if item.UnitPrice == nil {
-			// Item tanpa unit_price tidak bisa diset jumlah harinya. Bila tarif
-			// dasarnya per_day, penyebabnya hari efektif bulan tsb belum diinput.
-			if base := s.baseFacilityItem(sf); base != nil && base.Unit == "per_day" {
-				return nil, s.rollbackMonthDaysUnskip(studentID, sf.FacilityID, req.Month, req.Year, utility.NewUnprocessableError("Item fasilitas bulan ini belum dihitung per hari (hari efektif belum diinput). Isi hari efektif dulu, lalu ulangi."))
+		// rollback hanya relevan bila sebelumnya memang ter-skip.
+		rollback := func(originalErr error) error {
+			if !excluded {
+				return originalErr
 			}
-			return nil, s.rollbackMonthDaysUnskip(studentID, sf.FacilityID, req.Month, req.Year, utility.NewUnprocessableError("Item fasilitas bulan ini bertarif flat (bukan per hari) — jumlah hari tidak berlaku"))
+			return s.rollbackMonthDaysUnskip(studentID, sf.FacilityID, req.Month, req.Year, originalErr)
 		}
-		if item.Quantity == nil || *item.Quantity != days {
-			if _, err := s.invoiceSvc.UpdateItemQuantity(item.InvoiceID, item.ID, dto.UpdateInvoiceItemQuantityRequest{Quantity: &days}); err != nil {
-				return nil, s.rollbackMonthDaysUnskip(studentID, sf.FacilityID, req.Month, req.Year, err)
+
+		if excluded {
+			if err := s.exclSvc.UnskipFacilityMonth(studentID, sf.FacilityID, req.Month, req.Year); err != nil {
+				return nil, err
+			}
+		}
+
+		// Ambil ulang: item mungkin dipulihkan oleh pencabutan skip.
+		item = s.findFacilityMonthItem(sf, req.Month, req.Year)
+		if item == nil {
+			if err := s.createFacilityMonthItem(invoice.ID, sf, feeItem, days); err != nil {
+				return nil, rollback(err)
+			}
+		} else {
+			if item.UnitPrice == nil {
+				// Item legacy per_day tanpa unit_price: lengkapi dari tarif lalu
+				// proses seperti biasa.
+				up := feeItem.Amount
+				item.UnitPrice = &up
+				if err := s.invoiceItemRepo.Update(item); err != nil {
+					return nil, rollback(err)
+				}
+			}
+			if item.Quantity == nil || *item.Quantity != days {
+				if _, err := s.invoiceSvc.UpdateItemQuantity(item.InvoiceID, item.ID, dto.UpdateInvoiceItemQuantityRequest{Quantity: &days}); err != nil {
+					return nil, rollback(err)
+				}
 			}
 		}
 	}
@@ -762,6 +791,63 @@ func (s *studentFacilityService) baseFacilityItem(sf *model.StudentFacility) *mo
 	return &items[0]
 }
 
+// facilityUnitIsPerDay melaporkan apakah fasilitas memakai tarif per hari.
+func (s *studentFacilityService) facilityUnitIsPerDay(sf *model.StudentFacility) bool {
+	if sf.FeeConfigItem != nil {
+		return sf.FeeConfigItem.Unit == "per_day"
+	}
+	if base := s.baseFacilityItem(sf); base != nil {
+		return base.Unit == "per_day"
+	}
+	return false
+}
+
+// monthFacilityFeeItem me-resolve tarif zona EFEKTIF bulan tertentu:
+// override month-zone bila ada, fallback ke zona default enrollment, lalu
+// item dasar fasilitas.
+func (s *studentFacilityService) monthFacilityFeeItem(sf *model.StudentFacility, month, year uint) *model.FeeConfigItem {
+	if s.monthZoneRepo != nil {
+		if zones, err := s.monthZoneRepo.FindBySFIDsAndMonth([]uint{sf.ID}, month, year); err == nil && len(zones) == 1 {
+			z := zones[0]
+			if z.FeeConfigItemID != nil {
+				if item, err := s.feeConfigItemRepo.FindByID(*z.FeeConfigItemID); err == nil && item != nil {
+					return item
+				}
+			} else {
+				return s.baseFacilityItem(sf)
+			}
+		}
+	}
+	if sf.FeeConfigItem != nil {
+		return sf.FeeConfigItem
+	}
+	return s.baseFacilityItem(sf)
+}
+
+// createFacilityMonthItem membuat item fasilitas per_day pada invoice bulan tsb
+// ketika admin mengisi jumlah hari > 0 (default 0 = tidak ada item).
+func (s *studentFacilityService) createFacilityMonthItem(invoiceID uint, sf *model.StudentFacility, feeItem *model.FeeConfigItem, days uint) error {
+	if feeItem == nil {
+		return errors.New("Tarif fasilitas untuk bulan ini tidak ditemukan")
+	}
+	unitPrice := feeItem.Amount
+	qty := days
+	item := &model.InvoiceItem{
+		InvoiceID:   invoiceID,
+		Name:        fmt.Sprintf("%s (%d hari)", feeItem.Name, days),
+		Category:    "facility",
+		Amount:      unitPrice * float64(days),
+		Quantity:    &qty,
+		UnitPrice:   &unitPrice,
+		IsMandatory: true,
+		FacilityID:  &sf.FacilityID,
+	}
+	if err := s.invoiceItemRepo.Create(item); err != nil {
+		return err
+	}
+	return s.invoiceSvc.RecalculateTotalAmount(invoiceID, nil)
+}
+
 // monthWithinEnrollment memeriksa apakah (month, year) berada pada rentang
 // bulan enrollment (start_date .. akhir tahun ajaran) — inklusif.
 func (s *studentFacilityService) monthWithinEnrollment(sf *model.StudentFacility, month, year uint) bool {
@@ -861,18 +947,8 @@ func (s *studentFacilityService) GetCurrentMonthDays(studentID, sfID uint) (*dto
 		break
 	}
 
-	// Get default effective days
-	var defaultDays uint
-	enrollment, _ := s.enrollmentRepo.FindActiveByStudentID(studentID)
-	if enrollment != nil {
-		ed, _ := s.effectiveDayRepo.FindByClassGroupMonthYear(enrollment.ClassGroupID, month, year)
-		if ed == nil || ed.ID == 0 {
-			ed, _ = s.effectiveDayRepo.FindByLevelMonthYear(enrollment.ClassGroup.Level, month, year)
-		}
-		if ed != nil && ed.ID != 0 {
-			defaultDays = ed.TotalDays
-		}
-	}
+	// Default jumlah hari fasilitas = 0. Tidak lagi mengikuti hari efektif;
+	// admin mengisi manual per bulan di halaman fasilitas.
 
 	// Get zone amount
 	var zoneAmount float64
@@ -881,7 +957,7 @@ func (s *studentFacilityService) GetCurrentMonthDays(studentID, sfID uint) (*dto
 	}
 
 	resp := &dto.FacilityCurrentMonthDaysResponse{
-		DefaultDays: defaultDays,
+		DefaultDays: 0,
 		CurrentDays: currentQty,
 		ZoneAmount:  zoneAmount,
 		InvoiceID:   &invoice.ID,
@@ -1057,6 +1133,15 @@ func (s *studentFacilityService) GetStudentsByFacility(facilityID uint, params d
 			zoneName = sf.FeeConfigItem.Name
 		}
 		if invoice, err := s.invoiceRepo.FindMonthlyByStudent(sf.StudentID, curMonth, curYear); err == nil {
+			// Fasilitas per-hari: default 0 hari ketika admin belum mengisi.
+			// InvoiceID tetap diisi agar kolom hari bisa diedit (item dibuat
+			// saat hari > 0 lewat endpoint month-days).
+			if s.facilityUnitIsPerDay(&sf) && s.monthWithinEnrollment(&sf, curMonth, curYear) {
+				invoiceID := invoice.ID
+				item.InvoiceID = &invoiceID
+				zero := uint(0)
+				item.CurrentMonthDays = &zero
+			}
 			invItems, _ := s.invoiceItemRepo.FindByInvoiceID(invoice.ID)
 			for _, invItem := range invItems {
 				if invItem.Category != "facility" || invItem.Quantity == nil {

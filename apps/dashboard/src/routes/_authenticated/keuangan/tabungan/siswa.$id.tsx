@@ -102,6 +102,9 @@ function DetailTabunganSiswaPage() {
 		| TabunganSiswaReportData
 		| undefined;
 	const reportRows: TabunganSiswaRow[] = report?.rows || [];
+	// Tampilan daftar: tanggal terbaru di atas. Saldo tiap baris tetap hasil
+	// perhitungan kronologis backend, jadi cukup dibalik untuk ditampilkan.
+	const displayRows = [...reportRows].reverse();
 
 	// Print report state
 	const [showPrintFilter, setShowPrintFilter] = useState(false);
@@ -589,21 +592,35 @@ function DetailTabunganSiswaPage() {
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-gray-200 bg-white">
-								{/* Saldo Awal */}
+								{/* Saldo Akhir — posisi teratas karena daftar diurutkan terbaru dulu */}
 								{report && (
-									<tr className="bg-gray-50/50">
+									<tr className="bg-gray-100 font-bold">
 										<td className="py-2.5 pl-4 pr-3 sm:pl-6" />
-										<td
-											className="px-3 py-2.5 text-sm text-gray-500 italic"
-											colSpan={2}
-										>
-											Saldo Awal
+										<td className="px-3 py-2.5 text-sm" colSpan={2}>
+											Saldo Akhir
 										</td>
 										<td className="px-3 py-2.5" />
 										<td className="px-3 py-2.5" />
-										<td className="px-3 py-2.5 text-right text-sm font-semibold tabular-nums pr-6">
-											{formatCurrency(report.saldo_awal)}
+										<td className="py-2.5 pr-6 text-right text-sm tabular-nums">
+											{formatCurrency(report.saldo_akhir)}
 										</td>
+									</tr>
+								)}
+
+								{/* Total */}
+								{reportRows.length > 0 && report && (
+									<tr className="bg-gray-50 border-b-2 border-gray-300 font-semibold">
+										<td className="py-2.5 pl-4 pr-3 sm:pl-6" />
+										<td className="px-3 py-2.5 text-sm" colSpan={2}>
+											Total Mutasi
+										</td>
+										<td className="px-3 py-2.5 text-sm text-right tabular-nums text-green-700">
+											{formatCurrency(report.total_debit)}
+										</td>
+										<td className="px-3 py-2.5 text-sm text-right tabular-nums text-rose-700">
+											{formatCurrency(report.total_credit)}
+										</td>
+										<td className="px-3 py-2.5" />
 									</tr>
 								)}
 
@@ -617,7 +634,7 @@ function DetailTabunganSiswaPage() {
 										</td>
 									</tr>
 								) : (
-									reportRows.map((row: TabunganSiswaRow, idx: number) => (
+									displayRows.map((row: TabunganSiswaRow, idx: number) => (
 										<tr key={idx} className="hover:bg-gray-50">
 											<td className="whitespace-nowrap py-2 pl-4 pr-3 text-sm text-gray-500 tabular-nums sm:pl-6">
 												{idx + 1}.
@@ -641,34 +658,20 @@ function DetailTabunganSiswaPage() {
 									))
 								)}
 
-								{/* Total */}
-								{reportRows.length > 0 && report && (
-									<tr className="bg-gray-50 border-t-2 border-gray-300 font-semibold">
-										<td className="py-2.5 pl-4 pr-3 sm:pl-6" />
-										<td className="px-3 py-2.5 text-sm" colSpan={2}>
-											Total Mutasi
-										</td>
-										<td className="px-3 py-2.5 text-sm text-right tabular-nums text-green-700">
-											{formatCurrency(report.total_debit)}
-										</td>
-										<td className="px-3 py-2.5 text-sm text-right tabular-nums text-rose-700">
-											{formatCurrency(report.total_credit)}
-										</td>
-										<td className="px-3 py-2.5" />
-									</tr>
-								)}
-
-								{/* Saldo Akhir */}
+								{/* Saldo Awal — dasar perhitungan, ditampilkan di bawah */}
 								{report && (
-									<tr className="bg-gray-100 border-t font-bold">
+									<tr className="bg-gray-50/50">
 										<td className="py-2.5 pl-4 pr-3 sm:pl-6" />
-										<td className="px-3 py-2.5 text-sm" colSpan={2}>
-											Saldo Akhir
+										<td
+											className="px-3 py-2.5 text-sm text-gray-500 italic"
+											colSpan={2}
+										>
+											Saldo Awal
 										</td>
 										<td className="px-3 py-2.5" />
 										<td className="px-3 py-2.5" />
-										<td className="px-3 py-2.5 text-right text-sm tabular-nums pr-6">
-											{formatCurrency(report.saldo_akhir)}
+										<td className="py-2.5 pr-6 text-right text-sm font-semibold tabular-nums">
+											{formatCurrency(report.saldo_awal)}
 										</td>
 									</tr>
 								)}

@@ -293,9 +293,12 @@ func (r *Repository) LoadData(periode time.Time) (*Data, error) {
 	}
 
 	// Absen periode tsb → karyawan terkait (preload golongan).
+	// Urut employee_id eksplisit agar urutan baris gaji stabil dan sama dengan
+	// urutan absensi/snapshot (tanpa ORDER BY urutan bergantung pada planner DB).
 	var absens []absen.Absen
 	if err := r.db.Preload("Employee.Golongan").
 		Where("periode = ?", periode).
+		Order("employee_id ASC").
 		Find(&absens).Error; err != nil {
 		return nil, err
 	}

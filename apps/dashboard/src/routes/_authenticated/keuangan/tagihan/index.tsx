@@ -18,7 +18,7 @@ import { Badge, Button, Pagination, useToast } from "#/components/ui";
 import { groupInvoicesByStudent } from "#/features/keuangan/bulk-tagihan";
 import { printStudentBills } from "#/features/keuangan/bulk-tagihan-print";
 import { ManualInvoiceForm } from "#/features/keuangan/components/ManualInvoiceForm";
-import { fetchOutstandingInvoices } from "#/features/keuangan/fetch-all-invoices";
+import { fetchAllInvoices } from "#/features/keuangan/fetch-all-invoices";
 import { invoiceTypeLabel } from "#/features/keuangan/invoice-labels";
 import { academicYearAtom } from "../../../../store/global";
 import { formatCurrency } from "../../../../utils/format";
@@ -122,15 +122,16 @@ function TagihanListPage() {
 	/**
 	 * Cetak tagihan massal: ambil SEMUA tagihan belum lunas yang cocok dengan
 	 * filter aktif, kelompokkan per siswa, lalu cetak satu halaman per siswa.
-	 * Mencakup status `unpaid` DAN `partial` (tagihan yang sudah dibayar sebagian,
-	 * mis. Biaya Awal dengan DP) karena keduanya masih punya sisa tunggakan.
+	 * `status=unpaid` di backend berarti "belum lunas" (termasuk yang sudah
+	 * dibayar sebagian/partial), jadi Biaya Awal yang di-DP tetap ikut tercetak.
 	 */
 	const handleBulkPrint = async () => {
 		if (!activeAy?.id) return;
 		setIsBulkPrinting(true);
 		try {
-			const allInvoices = await fetchOutstandingInvoices({
+			const allInvoices = await fetchAllInvoices({
 				academic_year_id: activeAy.id,
+				status: "unpaid",
 				...(debouncedSearch ? { search: debouncedSearch } : {}),
 				...(type ? { type } : {}),
 				...(class_group_id ? { class_group_id } : {}),

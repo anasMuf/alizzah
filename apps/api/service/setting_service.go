@@ -2,9 +2,10 @@ package service
 
 import (
 	"api/repository"
-	"io"
+	"api/utility/storage"
+	"context"
+	"mime"
 	"mime/multipart"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -12,21 +13,19 @@ import (
 type SettingService interface {
 	GetAll() (map[string]string, error)
 	Update(settings map[string]string) error
-	// Upload menyimpan file ke direktori uploads dan mengembalikan URL relatif.
+	// Upload menyimpan file ke storage (lokal/S3) dan mengembalikan URL publik.
 	Upload(file *multipart.FileHeader, prefix string) (string, error)
 }
 
 type settingService struct {
 	settingRepo repository.SettingRepository
-	uploadDir   string
+	store       storage.Storage
 }
 
-func NewSettingService(settingRepo repository.SettingRepository, uploadDir string) SettingService {
-	// Buat direktori uploads jika belum ada
-	os.MkdirAll(uploadDir, 0755)
+func NewSettingService(settingRepo repository.SettingRepository, store storage.Storage) SettingService {
 	return &settingService{
 		settingRepo: settingRepo,
-		uploadDir:   uploadDir,
+		store:       store,
 	}
 }
 
@@ -45,24 +44,17 @@ func (s *settingService) Upload(file *multipart.FileHeader, prefix string) (stri
 	}
 	defer src.Close()
 
-	// Generate nama file: prefix + ekstensi asli
+	// Generate nama file: prefix + ekstensi asli (fallback .png bila tak didukung).
 	ext := strings.ToLower(filepath.Ext(file.Filename))
 	if ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".gif" {
 		ext = ".png"
 	}
 	filename := prefix + ext
-	dstPath := filepath.Join(s.uploadDir, filename)
 
-	dst, err := os.Create(dstPath)
-	if err != nil {
-		return "", err
-	}
-	defer dst.Close()
-
-	if _, err := io.Copy(dst, src); err != nil {
-		return "", err
+	contentType := mime.TypeByExtension(ext)
+	if contentType == "" {
+		contentType = "application/octet-stream"
 	}
 
-	// URL publik: /uploads/filename
-	return "/uploads/" + filename, nil
+	return s.store.Save(context.Background(), filename, src, contentType)
 }

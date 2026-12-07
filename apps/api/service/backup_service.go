@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"api/utility/storage"
+
 	"github.com/robfig/cron/v3"
 )
 
@@ -43,6 +45,9 @@ type BackupConfig struct {
 	DBName        string
 	RetentionDays int  // default 7
 	Enabled       bool // must be true to run backups (safeguard for dev)
+	// Mirror opsional: bila diisi, file backup hasil dump ikut diunggah ke
+	// object storage (mis. S3 is3) setelah verifikasi lokal berhasil.
+	Mirror storage.Storage
 }
 
 // BackupResult is returned by Create() after a successful backup.
@@ -203,6 +208,10 @@ func (s *BackupService) Create(ctx context.Context, format string) (*BackupResul
 		s.logError("VALIDASI-GAGAL", filename, err)
 		return nil, fmt.Errorf("backup verification failed: %w", err)
 	}
+
+	// Mirror ke object storage bila dikonfigurasi. Kegagalan mirror tidak
+	// menggagalkan backup lokal yang sudah valid.
+	s.mirror(ctx, finalPath, filename)
 
 	// Get file info
 	info, _ := os.Stat(finalPath)
@@ -807,6 +816,28 @@ cd /path/to/alizzah
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
+
+// mirror mengunggah file backup ke object storage (bila Mirror dikonfigurasi).
+func (s *BackupService) mirror(ctx context.Context, path, filename string) {
+	if s.config.Mirror == nil {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		log.Printf("[backup] Mirror: gagal membuka %s: %v", filename, err)
+		s.logError("MIRROR-GAGAL", filename, err)
+		return
+	}
+	defer f.Close()
+
+	url, err := s.config.Mirror.Save(ctx, filename, f, "application/octet-stream")
+	if err != nil {
+		log.Printf("[backup] Mirror ke object storage GAGAL: %v", err)
+		s.logError("MIRROR-GAGAL", filename, err)
+		return
+	}
+	log.Printf("[backup] Mirror OK: %s -> %s", filename, url)
+}
 
 func (s *BackupService) logError(status, filename string, err error) {
 	logPath := filepath.Join(s.config.BackupDir, "backup_errors.log")

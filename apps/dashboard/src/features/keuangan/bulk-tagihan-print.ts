@@ -144,8 +144,8 @@ export function printStudentBills(
 			? `Tagihan Siswa — TA ${options.academicYearName}`
 			: "Tagihan Siswa",
 		subtitle: options.academicYearName
-			? `Tahun Ajaran ${options.academicYearName}`
-			: "",
+			? `Tahun Ajaran Aktif ${options.academicYearName} (termasuk tunggakan tahun ajaran lain)`
+			: "Semua tagihan belum lunas",
 		orientation: "portrait",
 		pageSize: "A4",
 	});

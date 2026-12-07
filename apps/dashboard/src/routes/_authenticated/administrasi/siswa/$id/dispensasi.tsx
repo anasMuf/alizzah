@@ -171,7 +171,10 @@ function SiswaDispensasiPage() {
 	const openEdit = (d: any) => {
 		setEditingItem(d);
 		setFeeCategory(d.fee_category);
-		setDiscountType(d.discount_type);
+		// Infaq Harian hanya mendukung persentase.
+		setDiscountType(
+			d.fee_category === "monthly_infaq" ? "percent" : d.discount_type,
+		);
 		setDiscountValue(d.discount_value.toString());
 		setIsPermanent(d.is_permanent);
 		setStartMonth(d.start_month);
@@ -299,7 +302,9 @@ function SiswaDispensasiPage() {
 														? "SPP"
 														: d.fee_category === "initial"
 															? "Biaya Awal"
-															: "Konsumsi"}
+															: d.fee_category === "monthly_infaq"
+																? "Infaq Harian"
+																: "Konsumsi"}
 												</span>
 											</>
 										) : (
@@ -379,13 +384,19 @@ function SiswaDispensasiPage() {
 							</label>
 							<select
 								value={feeCategory}
-								onChange={(e) => setFeeCategory(e.target.value)}
+								onChange={(e) => {
+									const value = e.target.value;
+									setFeeCategory(value);
+									// Infaq Harian hanya mendukung potongan persentase.
+									if (value === "monthly_infaq") setDiscountType("percent");
+								}}
 								disabled={!!editingItem}
 								className="block w-full rounded-md border-0 py-1.5 pl-3 pr-10 text-gray-900 ring-1 ring-inset ring-gray-300 sm:text-sm disabled:bg-gray-100 disabled:text-gray-500"
 							>
 								<option value="monthly_spp">SPP Bulanan</option>
 								<option value="initial">Biaya Awal Pendidikan</option>
 								<option value="daycare">Konsumsi Daycare</option>
+								<option value="monthly_infaq">Infaq Harian</option>
 							</select>
 						</div>
 
@@ -408,18 +419,24 @@ function SiswaDispensasiPage() {
 									<span className="text-sm font-medium">Persentase</span>
 								</label>
 								<label
-									className={`border rounded-lg p-3 cursor-pointer flex items-center gap-2 ${discountType === "fixed" ? "border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600" : "border-gray-200 hover:bg-gray-50"}`}
+									className={`border rounded-lg p-3 flex items-center gap-2 ${feeCategory === "monthly_infaq" ? "cursor-not-allowed opacity-50 border-gray-200" : discountType === "fixed" ? "cursor-pointer border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600" : "cursor-pointer border-gray-200 hover:bg-gray-50"}`}
 								>
 									<input
 										type="radio"
 										className="sr-only"
 										checked={discountType === "fixed"}
+										disabled={feeCategory === "monthly_infaq"}
 										onChange={() => setDiscountType("fixed")}
 									/>
 									<DollarSign className="w-5 h-5 text-green-600" />
 									<span className="text-sm font-medium">Nominal Tetap</span>
 								</label>
 							</div>
+							{feeCategory === "monthly_infaq" && (
+								<p className="mt-2 text-xs text-gray-500">
+									Infaq Harian hanya mendukung potongan persentase.
+								</p>
+							)}
 						</div>
 
 						{/* Nilai potongan */}

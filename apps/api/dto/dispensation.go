@@ -3,7 +3,7 @@ package dto
 // Request
 type CreateDispensationRequest struct {
 	AcademicYearID uint    `json:"academic_year_id" validate:"required"`
-	FeeCategory    string  `json:"fee_category" validate:"omitempty,oneof=monthly_spp initial daycare"`
+	FeeCategory    string  `json:"fee_category" validate:"omitempty,oneof=monthly_spp initial daycare monthly_infaq"`
 	DiscountType   string  `json:"discount_type" validate:"required,oneof=percent fixed"`
 	DiscountValue  float64 `json:"discount_value" validate:"required,min=1"`
 	IsPermanent    bool    `json:"is_permanent"`

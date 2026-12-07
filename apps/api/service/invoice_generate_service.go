@@ -439,6 +439,10 @@ func (s *invoiceGenerateService) GenerateMonthly(params dto.GenerateMonthlyInvoi
 	invoiceItems = append(invoiceItems,
 		s.buildSppDispensationItems(params, sumInvoiceItemsByCategory(invoiceItems, "monthly_spp"))...)
 
+	// Dispensasi Infaq Harian — potongan persentase dari total infaq bulan ini
+	invoiceItems = append(invoiceItems,
+		s.buildInfaqDispensationItems(params, sumInvoiceItemsByCategory(invoiceItems, "monthly_infaq"))...)
+
 	totalAmount := utility.SumInvoiceItems(invoiceItems)
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -603,6 +607,54 @@ func (s *invoiceGenerateService) buildSppDispensationItems(
 	return items
 }
 
+// buildInfaqDispensationItems membuat item potongan Infaq Harian dari dispensasi
+// aktif. Infaq hanya mendukung tipe persentase, jadi potongan dihitung sebagai
+// persentase dari total infaq bulan tersebut.
+func (s *invoiceGenerateService) buildInfaqDispensationItems(
+	params dto.GenerateMonthlyInvoiceParams, infaqOriginalAmount float64,
+) []model.InvoiceItem {
+	if s.dispensationRepo == nil || infaqOriginalAmount <= 0 {
+		return nil
+	}
+
+	dispensations, _ := s.dispensationRepo.FindActiveForStudentMonth(
+		params.StudentID, params.AcademicYearID,
+		params.Month, params.Year, "monthly_infaq",
+	)
+	if len(dispensations) == 0 {
+		return nil
+	}
+
+	remainingDiscount := infaqOriginalAmount
+
+	var items []model.InvoiceItem
+	for _, d := range dispensations {
+		// Abaikan tipe fixed bila ada data lama; Infaq hanya persentase.
+		if d.DiscountType != "percent" {
+			continue
+		}
+		discountForThis := infaqOriginalAmount * d.DiscountValue / 100
+		if discountForThis > remainingDiscount {
+			discountForThis = remainingDiscount
+		}
+		remainingDiscount -= discountForThis
+
+		if discountForThis > 0 {
+			label := fmt.Sprintf("Dispensasi: %s (%.0f%%)", d.Reason, d.DiscountValue)
+			items = append(items, model.InvoiceItem{
+				Name:           label,
+				Category:       "dispensation",
+				OffsetCategory: d.FeeCategory,
+				Amount:         -discountForThis,
+				IsMandatory:    true,
+				Status:         "paid",
+				Notes:          d.Notes,
+			})
+		}
+	}
+	return items
+}
+
 func sumInvoiceItemsByCategory(items []model.InvoiceItem, category string) float64 {
 	total := float64(0)
 	for _, item := range items {
@@ -654,7 +706,11 @@ func (s *invoiceGenerateService) topUpMissingCoreItems(
 		)...)
 	}
 	if !hasInfaq {
-		newItems = append(newItems, s.buildInfaqItems(params, feeConfig, s.resolveEffectiveDays(params))...)
+		infaqItems := s.buildInfaqItems(params, feeConfig, s.resolveEffectiveDays(params))
+		newItems = append(newItems, infaqItems...)
+		newItems = append(newItems, s.buildInfaqDispensationItems(
+			params, sumInvoiceItemsByCategory(infaqItems, "monthly_infaq"),
+		)...)
 	}
 	if len(newItems) == 0 {
 		return nil
@@ -793,6 +849,7 @@ func (s *invoiceGenerateService) RecalculateInfaqHarian(classGroupID, month, yea
 		log.Printf("[RecalculateInfaqHarian] studentID=%d invoiceID=%d found, items count will be processed", enrollment.StudentID, invoice.ID)
 
 		// Bungkus update per-invoice dalam transaksi agar atomic
+		dispensationNeedsRefresh := false
 		err = s.db.Transaction(func(tx *gorm.DB) error {
 			txItemRepo := s.invoiceItemRepo.WithTx(tx)
 
@@ -894,6 +951,7 @@ func (s *invoiceGenerateService) RecalculateInfaqHarian(classGroupID, month, yea
 
 			if needsRecalc {
 				log.Printf("[RecalculateInfaqHarian] recalculating total for invoiceID=%d", invoice.ID)
+				dispensationNeedsRefresh = true
 				return s.recalculateInvoiceTotalWithTx(tx, invoice.ID)
 			}
 			log.Printf("[RecalculateInfaqHarian] no recalc needed for invoiceID=%d", invoice.ID)
@@ -902,6 +960,18 @@ func (s *invoiceGenerateService) RecalculateInfaqHarian(classGroupID, month, yea
 		if err != nil {
 			log.Printf("[RecalculateInfaqHarian] transaction error for studentID=%d: %v", enrollment.StudentID, err)
 			continue // log error silently, lanjut ke siswa berikutnya
+		}
+
+		// Nominal infaq berubah, jadi potongan dispensasi (persentase) ikut
+		// dihitung ulang. Re-apply semua kategori agar item potongan lain di
+		// invoice yang sama tidak ikut terhapus tanpa dibuat ulang.
+		if dispensationNeedsRefresh {
+			if err := s.applyDispensationToInvoice(invoice, "monthly_spp", "daycare", "monthly_infaq"); err != nil {
+				log.Printf("[RecalculateInfaqHarian] gagal apply dispensasi invoiceID=%d: %v", invoice.ID, err)
+			}
+			if err := s.recalculateInvoiceTotal(invoice.ID); err != nil {
+				log.Printf("[RecalculateInfaqHarian] gagal recalc total invoiceID=%d: %v", invoice.ID, err)
+			}
 		}
 	}
 
@@ -3206,7 +3276,8 @@ func facilityItemStatusFromPaid(paid, amount float64) string {
 // ApplyDispensationToExistingInvoices recalculates dispensation items on all
 // unpaid/partial monthly invoices for the student in the given academic year.
 // It removes old unpaid dispensation items and re-applies based on current
-// active dispensations for all supported categories (monthly_spp, daycare).
+// active dispensations for all supported categories (monthly_spp, daycare,
+// monthly_infaq).
 func (s *invoiceGenerateService) ApplyDispensationToExistingInvoices(studentID, academicYearID uint) error {
 	if s.dispensationRepo == nil {
 		return nil
@@ -3235,7 +3306,7 @@ func (s *invoiceGenerateService) ApplyDispensationToExistingInvoices(studentID, 
 		}
 
 		// Re-apply dispensations for all relevant categories
-		if err := s.applyDispensationToInvoice(&inv, "monthly_spp", "daycare"); err != nil {
+		if err := s.applyDispensationToInvoice(&inv, "monthly_spp", "daycare", "monthly_infaq"); err != nil {
 			log.Printf("[Dispensasi] Gagal apply ke invoice %d: %v", inv.ID, err)
 		}
 

@@ -14,6 +14,8 @@ export interface PrintOptions {
 	schoolName?: string;
 	/** Subtitle opsional di bawah nama sekolah */
 	subtitle?: string;
+	/** HTML blok alamat tujuan (tanggal, Yth.) untuk header dua kolom di samping kop. */
+	addressHtml?: string;
 	/** Orientasi kertas */
 	orientation?: "portrait" | "landscape";
 	/** Ukuran kertas */
@@ -31,11 +33,19 @@ export interface PrintOptions {
 
 interface ResolvedPrintOptions
 	extends Required<
-		Omit<PrintOptions, "subtitle" | "signatoryName" | "signatoryTitle">
+		Omit<
+			PrintOptions,
+			"subtitle" | "signatoryName" | "signatoryTitle" | "addressHtml"
+		>
 	> {
 	subtitle: string;
 	signatoryName: string;
 	signatoryTitle: string;
+	addressHtml: string;
+	/** Gambar kop surat bawaan (dipakai bila admin belum mengunggah logo). */
+	letterhead: string;
+	/** True bila admin sudah mengunggah logo sendiri via Pengaturan. */
+	customLogo: boolean;
 }
 
 const DEFAULTS: ResolvedPrintOptions = {
@@ -49,6 +59,9 @@ const DEFAULTS: ResolvedPrintOptions = {
 	signature: "/ttd-yayasan.png",
 	signatoryName: "",
 	signatoryTitle: "",
+	addressHtml: "",
+	letterhead: "/kop-surat.png",
+	customLogo: false,
 };
 
 /** API base URL tanpa trailing /api */
@@ -109,7 +122,9 @@ function resolveOptions(options: PrintOptions = {}): ResolvedPrintOptions {
 		signature: stored.signature || DEFAULTS.signature,
 		signatoryName: stored.signatoryName || DEFAULTS.signatoryName,
 		signatoryTitle: stored.signatoryTitle || DEFAULTS.signatoryTitle,
+		customLogo: stored.logo !== "",
 		...options,
+		addressHtml: options.addressHtml ?? "",
 	};
 }
 
@@ -124,8 +139,26 @@ function printDateString(): string {
 	});
 }
 
-/** Header sekolah (logo + nama). */
+/** Header sekolah: kop surat di kiri + blok alamat di kanan (atau banner). */
 function buildHeaderHtml(opts: ResolvedPrintOptions): string {
+	// Bila admin belum mengunggah logo sendiri, pakai gambar kop surat.
+	if (!opts.customLogo && opts.letterhead) {
+		// Dua kolom: kop di kiri, tanggal/Yth. di kanan.
+		if (opts.addressHtml) {
+			return `<div class="print-header print-header--letterhead">
+				<img src="${escapeAttr(opts.letterhead)}" class="letterhead" alt="Kop Surat" />
+				<div class="letterhead-address">
+					${opts.addressHtml}
+					${opts.subtitle ? `<p class="letterhead-subtitle">${escapeHtml(opts.subtitle)}</p>` : ""}
+				</div>
+			</div>`;
+		}
+		// Tanpa blok alamat: banner lebar di tengah.
+		return `<div class="print-header print-header--letterhead print-header--banner">
+				<img src="${escapeAttr(opts.letterhead)}" class="letterhead" alt="Kop Surat" />
+				${opts.subtitle ? `<p class="letterhead-subtitle">${escapeHtml(opts.subtitle)}</p>` : ""}
+			</div>`;
+	}
 	return `<div class="print-header">
 			${opts.logo ? `<img src="${escapeAttr(opts.logo)}" class="logo" alt="Logo" />` : ""}
 			<div class="header-text text-center">
@@ -253,6 +286,8 @@ export function openPrintWindow(
 export interface BulkPrintPage {
 	/** Konten HTML halaman (tanpa header/tanda tangan/footer — ditambahkan otomatis). */
 	html: string;
+	/** Blok alamat tujuan untuk header dua kolom (opsional). */
+	addressHtml?: string;
 }
 
 /**
@@ -275,7 +310,7 @@ export function openBulkPrintWindow(
 	const bodyHtml = pages
 		.map(
 			(page) => `<section class="print-page">
-	${buildHeaderHtml(opts)}
+	${buildHeaderHtml({ ...opts, addressHtml: page.addressHtml ?? "" })}
 
 	${page.html}
 
@@ -340,6 +375,62 @@ const PRINT_STYLES = `*, *::before, *::after {
 			border-bottom: 2px solid #1f2937;
 			padding-bottom: 12px;
 			margin-bottom: 20px;
+		}
+		.print-header--letterhead {
+			display: flex;
+			align-items: flex-start;
+			justify-content: space-between; /* kop menempel margin kiri, info margin kanan */
+			gap: 16px;
+			width: 100%;
+			border-bottom: none;
+			padding-bottom: 0;
+			margin-bottom: 16px;
+		}
+		.print-header--letterhead .letterhead {
+			/* Kop di kolom kiri; tinggi dibatasi agar tidak memakan halaman. */
+			display: block;
+			flex: 0 0 auto;
+			width: 45%;
+			max-width: 55%;
+			height: auto;
+			max-height: 26mm;
+			object-fit: contain;
+		}
+		.print-header--letterhead .letterhead-address {
+			flex: 0 1 auto;
+			max-width: 50%;
+			font-size: 12px;
+			line-height: 1.6;
+		}
+		.print-header--letterhead .letterhead-address .surat-alamat {
+			margin-bottom: 0;
+		}
+		.surat-info {
+			text-align: left;
+		}
+		.surat-info .surat-tanggal {
+			text-align: right;
+		}
+		.surat-tahun {
+			font-size: 11px;
+			color: #374151;
+			margin-top: 2px;
+		}
+		/* Banner: tanpa blok alamat, kop selebar konten di tengah. */
+		.print-header--banner {
+			display: block;
+		}
+		.print-header--banner .letterhead {
+			width: auto;
+			max-width: 100%;
+			max-height: 24mm;
+			margin: 0 auto;
+		}
+		.print-header--letterhead .letterhead-subtitle {
+			text-align: center;
+			font-size: 11px;
+			color: #6b7280;
+			margin-top: 6px;
 		}
 		.print-header .logo {
 			width: 56px;
@@ -461,6 +552,51 @@ const PRINT_STYLES = `*, *::before, *::after {
 		.space-y-1 > * + * { margin-top: 4px; }
 		.space-y-2 > * + * { margin-top: 8px; }
 		.gap-x-8 > * + * { margin-left: 0; }
+
+		/* ===== SURAT / SALAM ===== */
+		.surat-tanggal {
+			text-align: right;
+			font-size: 11px;
+			margin-bottom: 12px;
+		}
+		.surat-alamat {
+			margin-bottom: 16px;
+			font-size: 12px;
+			line-height: 1.6;
+		}
+		.surat-alamat .surat-yth {
+			margin-bottom: 2px;
+		}
+		.surat-alamat .surat-nama {
+			font-weight: 700;
+		}
+		.surat-alamat .surat-detail {
+			font-size: 11px;
+			color: #374151;
+			margin-top: 2px;
+		}
+		.surat-salam {
+			text-align: justify;
+			font-size: 12px;
+			line-height: 1.7;
+			margin-bottom: 16px;
+		}
+		.surat-salam p + p {
+			margin-top: 8px;
+		}
+		.surat-bebas {
+			font-size: 12px;
+			margin-bottom: 16px;
+		}
+		.surat-penutup {
+			text-align: justify;
+			font-size: 12px;
+			line-height: 1.7;
+			margin-top: 20px;
+		}
+		.surat-penutup p + p {
+			margin-top: 8px;
+		}
 
 		/* ===== SIGNATURE ===== */
 		.signature-section {

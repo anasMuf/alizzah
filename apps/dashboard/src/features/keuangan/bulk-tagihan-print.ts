@@ -7,17 +7,16 @@ import {
 } from "#/utils/print";
 import type { StudentBillGroup } from "./bulk-tagihan";
 import { invoiceTypeLabel } from "./invoice-labels";
+import {
+	buildSuratAddressHtml,
+	buildSuratClosingHtml,
+	buildSuratGreetingHtml,
+} from "./surat-tagihan";
 
 function statusLabel(status?: string): string {
 	if (status === "paid") return "Lunas";
 	if (status === "partial") return "Sebagian Dibayar";
 	return "Belum Lunas";
-}
-
-function genderLabel(gender?: string): string {
-	if (gender === "L") return "Laki-laki";
-	if (gender === "P") return "Perempuan";
-	return "-";
 }
 
 function rombelLabel(group: StudentBillGroup): string {
@@ -54,24 +53,13 @@ function invoiceRows(invoices: DtoInvoiceListResponse[]): string {
 /** Satu halaman cetak untuk satu siswa. */
 function buildStudentPage(group: StudentBillGroup): string {
 	const rows = invoiceRows(group.invoices);
+	const hasOutstanding = group.remainingAmount > 0;
 
 	return `
-	<table class="mb-4">
-		<thead>
-			<tr>
-				<th>Nama Siswa</th>
-				<th>Jenis Kelamin</th>
-				<th>Rombel</th>
-			</tr>
-		</thead>
-		<tbody>
-			<tr>
-				<td><strong>${escapePrintText(group.studentName)}</strong></td>
-				<td>${genderLabel(group.gender)}</td>
-				<td>${escapePrintText(rombelLabel(group))}</td>
-			</tr>
-		</tbody>
-	</table>
+	${buildSuratGreetingHtml({
+		studentName: group.studentName,
+		hasOutstanding,
+	})}
 
 	<table class="mb-4">
 		<thead>
@@ -115,7 +103,8 @@ function buildStudentPage(group: StudentBillGroup): string {
 				<td class="text-right">${formatCurrency(group.remainingAmount)}</td>
 			</tr>
 		</tfoot>
-	</table>`;
+	</table>
+	${hasOutstanding ? buildSuratClosingHtml() : ""}`;
 }
 
 export interface BulkTagihanPrintOptions {
@@ -125,8 +114,16 @@ export interface BulkTagihanPrintOptions {
 /** Bentuk daftar halaman cetak (satu per siswa). */
 export function buildBulkTagihanPages(
 	groups: StudentBillGroup[],
+	academicYearName?: string,
 ): BulkPrintPage[] {
-	return groups.map((group) => ({ html: buildStudentPage(group) }));
+	return groups.map((group) => ({
+		html: buildStudentPage(group),
+		addressHtml: buildSuratAddressHtml({
+			studentName: group.studentName,
+			rombel: rombelLabel(group),
+			academicYear: academicYearName,
+		}),
+	}));
 }
 
 /**
@@ -138,13 +135,13 @@ export function printStudentBills(
 	groups: StudentBillGroup[],
 	options: BulkTagihanPrintOptions = {},
 ): void {
-	const pages = buildBulkTagihanPages(groups);
+	const pages = buildBulkTagihanPages(groups, options.academicYearName);
 	openBulkPrintWindow(pages, {
 		title: options.academicYearName
 			? `Tagihan Siswa — TA ${options.academicYearName}`
 			: "Tagihan Siswa",
 		subtitle: options.academicYearName
-			? `Tahun Ajaran Aktif ${options.academicYearName} (termasuk tunggakan tahun ajaran lain)`
+			? "Termasuk tunggakan tahun ajaran lain"
 			: "Semua tagihan belum lunas",
 		orientation: "portrait",
 		pageSize: "A4",

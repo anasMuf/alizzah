@@ -89,6 +89,12 @@ func (s *dispensationService) Create(studentID, createdBy uint, req dto.CreateDi
 		feeCategory = "monthly_spp"
 	}
 
+	// Infaq Harian hanya mendukung tipe persentase karena nilainya mengikuti
+	// total infaq bulanan (harga/hari × hari efektif).
+	if feeCategory == "monthly_infaq" && req.DiscountType != "percent" {
+		return nil, errors.New("Dispensasi Infaq Harian hanya mendukung tipe persentase")
+	}
+
 	d := &model.Dispensation{
 		StudentID:      studentID,
 		AcademicYearID: req.AcademicYearID,
@@ -140,6 +146,11 @@ func (s *dispensationService) Update(id uint, req dto.UpdateDispensationRequest)
 
 	if req.DiscountType == "percent" && req.DiscountValue > 100 {
 		return nil, errors.New("Persentase dispensasi tidak boleh lebih dari 100%")
+	}
+
+	// Infaq Harian hanya mendukung tipe persentase (lihat Create).
+	if d.FeeCategory == "monthly_infaq" && req.DiscountType != "percent" {
+		return nil, errors.New("Dispensasi Infaq Harian hanya mendukung tipe persentase")
 	}
 
 	d.DiscountType = req.DiscountType

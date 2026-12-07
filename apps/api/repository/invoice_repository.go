@@ -42,6 +42,23 @@ func (r *invoiceRepository) WithTx(tx *gorm.DB) InvoiceRepository {
 	return &invoiceRepository{db: tx}
 }
 
+// applyInvoiceStatusFilter menerapkan filter status invoice.
+//
+// Nilai "unpaid" diterjemahkan menjadi "belum lunas" (status <> 'paid'), bukan
+// exact match, agar tagihan yang sudah dibayar sebagian (partial) ikut tampil.
+// Ini sesuai label UI "Belum Lunas (Penuh & Sebagian)" dan agar widget/daftar
+// tidak melewatkan tunggakan partial. Nilai lain (mis. "partial", "paid")
+// tetap exact match.
+func applyInvoiceStatusFilter(q *gorm.DB, status string) *gorm.DB {
+	if status == "" {
+		return q
+	}
+	if status == "unpaid" {
+		return q.Where("status <> ?", "paid")
+	}
+	return q.Where("status = ?", status)
+}
+
 func (r *invoiceRepository) FindAll(params dto.InvoiceQueryParams) ([]model.Invoice, int64, float64, error) {
 	// applyFilters memasang semua kondisi WHERE (termasuk filter visibility bulanan)
 	// ke sebuah query. Dipakai ulang untuk count, sum, dan find agar identik & konsisten.
@@ -56,7 +73,7 @@ func (r *invoiceRepository) FindAll(params dto.InvoiceQueryParams) ([]model.Invo
 			q = q.Where("type = ?", params.Type)
 		}
 		if params.Status != "" {
-			q = q.Where("status = ?", params.Status)
+			q = applyInvoiceStatusFilter(q, params.Status)
 		}
 		if params.Month != 0 {
 			q = q.Where("month = ?", params.Month)
@@ -154,7 +171,7 @@ func (r *invoiceRepository) FindByStudentID(studentID uint, invoiceType, status 
 		query = query.Where("type = ?", invoiceType)
 	}
 	if status != "" {
-		query = query.Where("status = ?", status)
+		query = applyInvoiceStatusFilter(query, status)
 	}
 	if academicYearID != 0 {
 		query = query.Where("academic_year_id = ?", academicYearID)

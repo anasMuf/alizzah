@@ -38,6 +38,11 @@ import {
 	canDeleteManualInvoice,
 	isManualInvoiceType,
 } from "#/features/keuangan/manual-invoice";
+import {
+	buildSuratAddressHtml,
+	buildSuratClosingHtml,
+	buildSuratGreetingHtml,
+} from "#/features/keuangan/surat-tagihan";
 import { useProducts } from "#/features/koperasi/barang/api";
 import { academicYearAtom } from "../../../../store/global";
 import {
@@ -779,25 +784,15 @@ function DetailTagihanPage() {
 					? "Sebagian Dibayar"
 					: "Belum Lunas";
 
+		const hasOutstanding = sisa > 0;
+		const classGroup = invoice.student?.active_enrollment?.class_group;
+		const rombel = `${classGroup?.name || "-"}${classGroup?.level ? ` (${classGroup.level})` : ""}`;
+
 		const content = `
-		<table class="mb-4">
-			<thead>
-				<tr>
-					<th>Nama Siswa</th>
-					<th>Jenis Kelamin</th>
-					<th>Rombel</th>
-					<th>Jenis Tagihan</th>
-				</tr>
-			</thead>
-			<tbody>
-				<tr>
-					<td><strong>${invoice.student?.full_name || "-"}</strong></td>
-					<td>${invoice.student?.gender === "L" ? "Laki-laki" : invoice.student?.gender === "P" ? "Perempuan" : "-"}</td>
-					<td>${invoice.student?.active_enrollment?.class_group?.name || "-"}${invoice.student?.active_enrollment?.class_group?.level ? ` (${invoice.student.active_enrollment.class_group.level})` : ""}</td>
-					<td>${translateType(invoice.type)}</td>
-				</tr>
-			</tbody>
-		</table>
+		${buildSuratGreetingHtml({
+			studentName: invoice.student?.full_name || "-",
+			hasOutstanding,
+		})}
 
 		<table class="mb-4">
 			<thead>
@@ -857,11 +852,18 @@ function DetailTagihanPage() {
 					<td class="text-right">${formatCurrency(sisa)}</td>
 				</tr>
 			</tfoot>
-		</table>`;
+		</table>
+		${hasOutstanding ? buildSuratClosingHtml() : ""}`;
 
 		openPrintWindow(content, {
 			title: `Tagihan #${invoice.id} — ${invoice.student?.full_name}`,
 			subtitle: "Detail Tagihan Siswa",
+			addressHtml: buildSuratAddressHtml({
+				studentName: invoice.student?.full_name || "-",
+				rombel,
+				jenisTagihan: translateType(invoice.type),
+				academicYear: invoice.academic_year?.name,
+			}),
 		});
 	};
 

@@ -28,6 +28,9 @@ WORKDIR /app
 COPY --from=build /out/api /app/api
 COPY --from=build /out/koperasi /app/koperasi
 COPY --from=build /out/sdm /app/sdm
+# Direktori upload harus bisa ditulis user non-root (`app`). Tanpa ini,
+# os.MkdirAll gagal saat runtime dan upload logo/ttd berakhir ENOENT.
+RUN mkdir -p /app/uploads && chown -R app:app /app
 USER app
 EXPOSE 8080
 # Default = school-api. Binary lain dipilih via `entrypoint` di compose.

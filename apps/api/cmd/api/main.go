@@ -19,6 +19,7 @@ import (
 	"api/repository"
 	"api/seeders"
 	"api/service"
+	"api/utility/storage"
 
 	"api/internal/modules/koperasi/barang"
 	"api/internal/modules/koperasi/bridge"
@@ -320,13 +321,17 @@ func main() {
 	auditRepo := repository.NewAuditEntryRepository(db)
 	auditService := service.NewAuditService(auditRepo)
 
-	// Settings
+	// Settings + storage (upload lokal atau S3-compatible)
 	settingRepo := repository.NewSettingRepository(db)
 	uploadDir := os.Getenv("UPLOAD_DIR")
 	if uploadDir == "" {
 		uploadDir = "./uploads"
 	}
-	settingService := service.NewSettingService(settingRepo, uploadDir)
+	store, err := storage.NewFromEnv(context.Background())
+	if err != nil {
+		log.Fatalf("[FATAL] Gagal menyiapkan storage upload: %v", err)
+	}
+	settingService := service.NewSettingService(settingRepo, store)
 
 	// Otorisasi berbasis modul (RBAC by-modul). superadmin bypass; admin dibatasi
 	// modul yang di-grant (lookup DB tiap request via user_modules).
@@ -459,6 +464,11 @@ func main() {
 		}
 	}
 
+	backupMirror, err := storage.NewBackupMirrorFromEnv(context.Background())
+	if err != nil {
+		log.Fatalf("[FATAL] Gagal menyiapkan storage backup: %v", err)
+	}
+
 	backupSvc := service.NewBackupService(service.BackupConfig{
 		BackupDir:     backupDir,
 		DBUser:        os.Getenv("DB_USER"),
@@ -468,6 +478,7 @@ func main() {
 		DBName:        os.Getenv("DB_NAME"),
 		RetentionDays: retentionDays,
 		Enabled:       backupEnabled,
+		Mirror:        backupMirror,
 	})
 
 	// Startup check: pg_dump & pg_restore must exist (only if backup enabled)
@@ -879,7 +890,8 @@ func main() {
 	settings.PUT("", settingHandler.Update, guard.RequireModule(middleware.ModuleAdministrasi))
 	settings.POST("/upload", settingHandler.Upload, guard.RequireModule(middleware.ModuleAdministrasi))
 
-	// Static file serving untuk file upload (logo, ttd, dll)
+	// Static file serving untuk file upload lama yang URL-nya relatif (/uploads/...).
+	// Upload baru dengan driver s3 memakai URL absolut langsung ke bucket.
 	e.Static("/uploads", uploadDir)
 
 	// Background: hapus token blacklist expired tiap 10 menit

@@ -1,13 +1,24 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useAtom } from "jotai";
-import { ChevronRight, Filter, Plus, RefreshCw, Search } from "lucide-react";
+import {
+	ChevronRight,
+	Filter,
+	Loader2,
+	Plus,
+	Printer,
+	RefreshCw,
+	Search,
+} from "lucide-react";
 import { useCallback, useState } from "react";
 import { useDebounce } from "use-debounce";
 import { useGetV1ClassGroups } from "#/api/endpoints/class-groups/class-groups";
 import { useSyncSavingsMandatory } from "#/api/endpoints/invoices/invoice-sync-savings";
 import { useGetV1Invoices } from "#/api/endpoints/invoices/invoices";
 import { Badge, Button, Pagination, useToast } from "#/components/ui";
+import { groupInvoicesByStudent } from "#/features/keuangan/bulk-tagihan";
+import { printStudentBills } from "#/features/keuangan/bulk-tagihan-print";
 import { ManualInvoiceForm } from "#/features/keuangan/components/ManualInvoiceForm";
+import { fetchAllInvoices } from "#/features/keuangan/fetch-all-invoices";
 import { invoiceTypeLabel } from "#/features/keuangan/invoice-labels";
 import { academicYearAtom } from "../../../../store/global";
 import { formatCurrency } from "../../../../utils/format";
@@ -63,6 +74,7 @@ function TagihanListPage() {
 	const [debouncedSearch] = useDebounce(search, 500);
 
 	const [isAddInvoiceOpen, setIsAddInvoiceOpen] = useState(false);
+	const [isBulkPrinting, setIsBulkPrinting] = useState(false);
 
 	// Helper to update search params in the URL
 	const updateSearch = useCallback(
@@ -107,6 +119,66 @@ function TagihanListPage() {
 		});
 	};
 
+	/**
+	 * Cetak tagihan massal: ambil SEMUA tagihan belum lunas (seluruh tahun ajaran),
+	 * kelompokkan per siswa, lalu cetak satu halaman per siswa.
+	 *
+	 * `status=unpaid` di backend berarti "belum lunas" termasuk yang sudah dibayar
+	 * sebagian (partial). Query sengaja TANPA `academic_year_id` agar tunggakan dari
+	 * tahun ajaran lain ikut tercetak (mis. type `arrears`); filter Tahun Ajaran,
+	 * Jenis, dan Bulan hanya diterapkan pada bagian tahun ajaran aktif. Filter
+	 * pencarian & rombel tetap membatasi daftar siswa.
+	 */
+	const handleBulkPrint = async () => {
+		if (!activeAy?.id) return;
+		setIsBulkPrinting(true);
+		try {
+			const outstanding = await fetchAllInvoices({
+				status: "unpaid",
+				...(debouncedSearch ? { search: debouncedSearch } : {}),
+				...(class_group_id ? { class_group_id } : {}),
+			});
+
+			// Tahun ajaran aktif: ikuti filter Jenis & Bulan dari halaman.
+			const activeYearInvoices = outstanding.filter(
+				(invoice) =>
+					invoice.academic_year?.id === activeAy.id &&
+					(!type || invoice.type === type) &&
+					(!month || invoice.month === month),
+			);
+			// Tahun ajaran lain: seluruh tunggakan belum lunas, apa pun jenis/periode.
+			const otherYearInvoices = outstanding.filter(
+				(invoice) => invoice.academic_year?.id !== activeAy.id,
+			);
+
+			const groups = groupInvoicesByStudent([
+				...activeYearInvoices,
+				...otherYearInvoices,
+			]);
+			if (groups.length === 0) {
+				addToast({
+					variant: "warning",
+					title: "Tidak ada tagihan",
+					message: "Tidak ditemukan tagihan belum lunas untuk filter saat ini.",
+				});
+				return;
+			}
+
+			printStudentBills(groups, { academicYearName: activeAy.name });
+		} catch (err) {
+			addToast({
+				variant: "error",
+				title: "Gagal mencetak",
+				message:
+					err instanceof Error
+						? err.message
+						: "Terjadi kesalahan saat menyiapkan cetak.",
+			});
+		} finally {
+			setIsBulkPrinting(false);
+		}
+	};
+
 	const getStatusBadge = (status: string, sisa: number) => {
 		if (status === "paid") return <Badge variant="success">● Lunas</Badge>;
 		if (status === "unpaid") return <Badge variant="danger">Belum Lunas</Badge>;
@@ -134,6 +206,19 @@ function TagihanListPage() {
 					</p>
 				</div>
 				<div className="mt-4 flex flex-wrap gap-2 sm:mt-0">
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={isBulkPrinting || !activeAy?.id}
+						onClick={handleBulkPrint}
+					>
+						{isBulkPrinting ? (
+							<Loader2 className="w-4 h-4 mr-2 animate-spin" />
+						) : (
+							<Printer className="w-4 h-4 mr-2" />
+						)}
+						{isBulkPrinting ? "Menyiapkan..." : "Cetak Tagihan Massal"}
+					</Button>
 					<Button
 						variant="primary"
 						size="sm"

@@ -49,3 +49,34 @@ export async function fetchAllInvoices(
 
 	return all;
 }
+
+/**
+ * Ambil SELURUH invoice yang BELUM LUNAS (status `unpaid` + `partial`).
+ *
+ * `GET /v1/invoices` memperlakukan parameter `status` sebagai exact match,
+ * sehingga `status=unpaid` saja akan MELEWATKAN tagihan yang sudah dibayar
+ * sebagian (`partial`) — mis. Biaya Awal yang dibayar DP. Untuk cetak massal
+ * kita butuh semua yang masih punya sisa, jadi kedua status digabung.
+ */
+export async function fetchOutstandingInvoices(
+	filter: AllInvoicesFilter,
+	options: { signal?: AbortSignal } = {},
+): Promise<DtoInvoiceListResponse[]> {
+	const [unpaid, partial] = await Promise.all([
+		fetchAllInvoices({ ...filter, status: "unpaid" }, options),
+		fetchAllInvoices({ ...filter, status: "partial" }, options),
+	]);
+
+	// Gabungkan & buang duplikat / yang ternyata sudah lunas (defensif).
+	const seen = new Set<number>();
+	const merged: DtoInvoiceListResponse[] = [];
+	for (const invoice of [...unpaid, ...partial]) {
+		if (invoice.status === "paid") continue;
+		if (invoice.id != null) {
+			if (seen.has(invoice.id)) continue;
+			seen.add(invoice.id);
+		}
+		merged.push(invoice);
+	}
+	return merged;
+}

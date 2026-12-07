@@ -11,6 +11,11 @@ import {
 	invoiceRemaining,
 	otherYearOutstandingInvoices,
 } from "#/features/keuangan/outstanding-invoices";
+import {
+	buildSuratAddressHtml,
+	buildSuratClosingHtml,
+	buildSuratGreetingHtml,
+} from "#/features/keuangan/surat-tagihan";
 import { academicYearAtom } from "../../../../store/global";
 import { formatCurrency, formatMonthYear } from "../../../../utils/format";
 import { openPrintWindow } from "../../../../utils/print";
@@ -131,24 +136,10 @@ function TagihanSiswaPage() {
 		const rombel = `${classGroup?.name || "-"}${classGroup?.level ? ` (${classGroup.level})` : ""}`;
 
 		const content = `
-		<table class="mb-4">
-			<thead>
-				<tr>
-					<th>Nama Siswa</th>
-					<th>NISN</th>
-					<th>Jenis Kelamin</th>
-					<th>Rombel</th>
-				</tr>
-			</thead>
-			<tbody>
-				<tr>
-					<td><strong>${student.full_name || "-"}</strong></td>
-					<td>${student.nisn || "-"}</td>
-					<td>${student.gender === "L" ? "Laki-laki" : student.gender === "P" ? "Perempuan" : "-"}</td>
-					<td>${rombel}</td>
-				</tr>
-			</tbody>
-		</table>
+		${buildSuratGreetingHtml({
+			studentName: student.full_name || "-",
+			hasOutstanding: sisaAmount > 0,
+		})}
 
 		<table class="mb-4">
 			<thead>
@@ -192,11 +183,17 @@ function TagihanSiswaPage() {
 					<td class="text-right">${formatCurrency(sisaAmount)}</td>
 				</tr>
 			</tfoot>
-		</table>`;
+		</table>
+		${sisaAmount > 0 ? buildSuratClosingHtml() : ""}`;
 
 		openPrintWindow(content, {
 			title: `Semua Tagihan — ${student.full_name}`,
-			subtitle: `Tahun Ajaran ${activeAy?.name || "-"}`,
+			subtitle: "Semua Tagihan",
+			addressHtml: buildSuratAddressHtml({
+				studentName: student.full_name || "-",
+				rombel,
+				academicYear: activeAy?.name,
+			}),
 		});
 	};
 

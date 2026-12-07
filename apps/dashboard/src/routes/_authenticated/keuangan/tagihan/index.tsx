@@ -120,25 +120,41 @@ function TagihanListPage() {
 	};
 
 	/**
-	 * Cetak tagihan massal: ambil SEMUA tagihan belum lunas yang cocok dengan
-	 * filter aktif, kelompokkan per siswa, lalu cetak satu halaman per siswa.
-	 * `status=unpaid` di backend berarti "belum lunas" (termasuk yang sudah
-	 * dibayar sebagian/partial), jadi Biaya Awal yang di-DP tetap ikut tercetak.
+	 * Cetak tagihan massal: ambil SEMUA tagihan belum lunas (seluruh tahun ajaran),
+	 * kelompokkan per siswa, lalu cetak satu halaman per siswa.
+	 *
+	 * `status=unpaid` di backend berarti "belum lunas" termasuk yang sudah dibayar
+	 * sebagian (partial). Query sengaja TANPA `academic_year_id` agar tunggakan dari
+	 * tahun ajaran lain ikut tercetak (mis. type `arrears`); filter Tahun Ajaran,
+	 * Jenis, dan Bulan hanya diterapkan pada bagian tahun ajaran aktif. Filter
+	 * pencarian & rombel tetap membatasi daftar siswa.
 	 */
 	const handleBulkPrint = async () => {
 		if (!activeAy?.id) return;
 		setIsBulkPrinting(true);
 		try {
-			const allInvoices = await fetchAllInvoices({
-				academic_year_id: activeAy.id,
+			const outstanding = await fetchAllInvoices({
 				status: "unpaid",
 				...(debouncedSearch ? { search: debouncedSearch } : {}),
-				...(type ? { type } : {}),
 				...(class_group_id ? { class_group_id } : {}),
-				...(month ? { month } : {}),
 			});
 
-			const groups = groupInvoicesByStudent(allInvoices);
+			// Tahun ajaran aktif: ikuti filter Jenis & Bulan dari halaman.
+			const activeYearInvoices = outstanding.filter(
+				(invoice) =>
+					invoice.academic_year?.id === activeAy.id &&
+					(!type || invoice.type === type) &&
+					(!month || invoice.month === month),
+			);
+			// Tahun ajaran lain: seluruh tunggakan belum lunas, apa pun jenis/periode.
+			const otherYearInvoices = outstanding.filter(
+				(invoice) => invoice.academic_year?.id !== activeAy.id,
+			);
+
+			const groups = groupInvoicesByStudent([
+				...activeYearInvoices,
+				...otherYearInvoices,
+			]);
 			if (groups.length === 0) {
 				addToast({
 					variant: "warning",

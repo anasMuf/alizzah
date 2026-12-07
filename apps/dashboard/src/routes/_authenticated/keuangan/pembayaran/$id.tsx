@@ -18,7 +18,7 @@ import {
 	formatDate,
 	formatDateTime,
 } from "../../../../utils/format";
-import { openPrintWindow } from "../../../../utils/print";
+import { escapePrintText, openPrintWindow } from "../../../../utils/print";
 
 export const Route = createFileRoute("/_authenticated/keuangan/pembayaran/$id")(
 	{
@@ -136,96 +136,60 @@ function DetailPembayaranPage() {
 		);
 
 	const handlePrint = () => {
-		const itemsRows = payment.items?.length
-			? payment.items
+		const student = payment.student;
+		const classGroup = student?.active_enrollment?.class_group;
+		const rombel = `${classGroup?.name || "Tanpa Rombel"}${classGroup?.level ? ` (${classGroup.level})` : ""}`;
+		const method =
+			payment.source === "savings" ? "Tabungan Umum" : "Uang Tunai (Kas)";
+		const savings = Number(payment.savings_deposit || 0);
+		const totalPay = Number(payment.total_amount) + savings;
+
+		const itemsRows = paymentItems.length
+			? paymentItems
 					.map((item: any) => {
 						const originYear = originYearByInvoice.get(item.invoice_id);
-						const originLabel = originYear
-							? `<br/><span style="font-size:11px;color:#b45309">TA ${originYear}</span>`
+						const origin = originYear
+							? ` <span class="text-amber">(TA ${escapePrintText(originYear)})</span>`
 							: "";
 						return `
-				<tr>
-					<td class="py-2">${item.invoice_item_name || "Pembayaran Tagihan"}${originLabel}</td>
-					<td class="text-right">${formatCurrency(Number(item.amount))}</td>
-				</tr>`;
+					<tr>
+						<td>${escapePrintText(item.invoice_item_name || "Pembayaran Tagihan")}${origin}</td>
+						<td class="text-right">${formatCurrency(Number(item.amount))}</td>
+					</tr>`;
 					})
 					.join("")
-			: `<tr><td class="py-2" colspan="2">Tidak ada rincian item.</td></tr>`;
+			: `<tr><td colspan="2">Tidak ada rincian item.</td></tr>`;
 
 		const savingsRow =
-			Number(payment.savings_deposit) > 0
+			savings > 0
 				? `
-		<tr class="bg-green-50">
-			<td class="py-2 text-green font-bold">Setoran Tabungan Umum</td>
-			<td class="text-right text-green font-bold">${formatCurrency(Number(payment.savings_deposit))}</td>
-		</tr>`
-				: "";
-
-		const savingsSubtotal =
-			Number(payment.savings_deposit) > 0
-				? `
-		<tr>
-			<td class="text-right text-gray py-2">Subtotal Tagihan</td>
-			<td class="text-right">${formatCurrency(Number(payment.total_amount))}</td>
-		</tr>
-		<tr>
-			<td class="text-right text-gray py-2">Setoran Tabungan</td>
-			<td class="text-right">${formatCurrency(Number(payment.savings_deposit))}</td>
-		</tr>`
+			<tr class="bg-green-50">
+				<td class="text-green font-bold">Setoran Tabungan Umum</td>
+				<td class="text-right text-green font-bold">${formatCurrency(savings)}</td>
+			</tr>`
 				: "";
 
 		const notesSection = payment.notes
-			? `
-		<div class="p-4 bg-gray-50 rounded border mb-4">
-			<div class="font-bold mb-1 text-sm">Catatan Tambahan</div>
-			<p class="text-sm">${payment.notes}</p>
-		</div>`
+			? `<p class="text-sm text-gray mt-2"><strong>Catatan:</strong> ${escapePrintText(payment.notes)}</p>`
 			: "";
 
+		// Blok info surat (kolom kanan) mengikuti layout cetak tagihan.
+		const infoHtml = `<div class="surat-info">
+			<div class="surat-tanggal">Mojokerto, ${formatDate(payment.payment_date || payment.created_at)}</div>
+			<div class="surat-alamat">
+				<p class="surat-yth">Yth. Bapak/Ibu</p>
+				<p class="surat-nama">Ananda ${escapePrintText(student?.full_name || "-")}</p>
+				<p class="surat-detail">Rombel: ${escapePrintText(rombel)} &middot; No. Ref: #${payment.id}</p>
+			</div>
+			<p class="surat-tahun">Metode: ${method} &middot; Petugas: ${escapePrintText(payment.created_by?.full_name || "Sistem")}</p>
+		</div>`;
+
 		const content = `
-		<table class="mb-4">
-			<thead>
-				<tr>
-					<th>Nama Siswa</th>
-					<th>Jenis Kelamin</th>
-					<th>Rombel</th>
-					<th>No. Referensi</th>
-				</tr>
-			</thead>
-			<tbody>
-				<tr>
-					<td><strong>${payment.student?.full_name || "-"}</strong></td>
-					<td>${payment.student?.gender === "L" ? "Laki-laki" : payment.student?.gender === "P" ? "Perempuan" : "-"}</td>
-					<td>${payment.student?.active_enrollment?.class_group?.name || "Tanpa Rombel"}${payment.student?.active_enrollment?.class_group?.level ? ` (${payment.student.active_enrollment.class_group.level})` : ""}</td>
-					<td class="font-mono">#${payment.id}</td>
-				</tr>
-			</tbody>
-		</table>
-
-		<table class="mb-4">
-			<thead>
-				<tr>
-					<th>Tanggal Bayar</th>
-					<th>Metode Bayar</th>
-					<th>Petugas</th>
-					<th></th>
-				</tr>
-			</thead>
-			<tbody>
-				<tr>
-					<td>${formatDate(payment.payment_date || payment.created_at)}</td>
-					<td>${payment.source === "savings" ? "Tabungan Umum" : "Uang Tunai (Kas)"}</td>
-					<td>${payment.created_by?.full_name || "Sistem"}</td>
-					<td></td>
-				</tr>
-			</tbody>
-		</table>
-
 		<h2 class="text-sm font-bold uppercase letter-spacing mb-2">Rincian Pembayaran</h2>
-		<table>
+		<table class="kwitansi-table">
 			<thead>
 				<tr>
-					<th>Deskripsi Tagihan</th>
+					<th>Deskripsi</th>
 					<th class="text-right">Jumlah (Rp)</th>
 				</tr>
 			</thead>
@@ -234,24 +198,28 @@ function DetailPembayaranPage() {
 				${savingsRow}
 			</tbody>
 			<tfoot>
-				${savingsSubtotal}
 				<tr class="border-t-foot">
-					<td class="text-right py-3 text-lg">Total Pembayaran</td>
-					<td class="text-right py-3 text-lg font-bold">${formatCurrency(Number(payment.total_amount) + Number(payment.savings_deposit || 0))}</td>
+					<td class="font-bold">Total Pembayaran</td>
+					<td class="text-right font-bold text-lg">${formatCurrency(totalPay)}</td>
 				</tr>
 			</tfoot>
 		</table>
 
+		${savings > 0 ? `<p class="text-sm text-gray">Termasuk setoran tabungan umum: ${formatCurrency(savings)}</p>` : ""}
+
 		${notesSection}
 
-		<div class="mt-8 text-center text-gray text-sm">
+		<div class="mt-4 text-center text-gray text-sm">
 			<p>Terima kasih atas pembayaran yang telah dilakukan.</p>
 			<p>Simpan tanda terima ini sebagai bukti pembayaran yang sah.</p>
 		</div>`;
 
 		openPrintWindow(content, {
-			title: `Struk Pembayaran #${payment.id}`,
-			subtitle: "Bukti Pembayaran",
+			title: `Kwitansi Pembayaran #${payment.id}`,
+			subtitle: "Kwitansi Pembayaran",
+			addressHtml: infoHtml,
+			pageSize: "A5",
+			orientation: "portrait",
 		});
 	};
 

@@ -214,6 +214,12 @@ function buildPrintDocument(
 <body>
 	${bodyHtml}
 	<script>
+		// Tutup tab cetak otomatis setelah dialog cetak ditutup, baik saat
+		// mencetak maupun menekan Cancel, agar tidak menyisakan tab kosong.
+		window.addEventListener('afterprint', function () {
+			setTimeout(function () { window.close(); }, 150);
+		});
+
 		// Tunggu semua gambar dimuat, lalu cetak
 		var images = document.querySelectorAll('img');
 		var loaded = 0;
@@ -483,6 +489,28 @@ const PRINT_STYLES = `*, *::before, *::after {
 		}
 		table .border-t-foot {
 			border-top: 2px solid #1f2937;
+		}
+
+		/* ===== TABEL KWITANSI (rapat agar muat A5) ===== */
+		table.kwitansi-table thead th {
+			padding: 4px 6px;
+			font-size: 10px;
+		}
+		table.kwitansi-table tbody td {
+			padding: 3px 6px;
+			font-size: 10px;
+			word-break: break-word;
+		}
+		table.kwitansi-table tbody tr {
+			break-inside: avoid;
+			page-break-inside: avoid;
+		}
+		table.kwitansi-table tfoot td {
+			padding: 5px 6px;
+			font-size: 11px;
+		}
+		table.kwitansi-table .text-lg {
+			font-size: 13px;
 		}
 
 		/* ===== UTILITIES ===== */

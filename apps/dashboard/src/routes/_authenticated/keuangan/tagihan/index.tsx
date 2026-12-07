@@ -122,8 +122,8 @@ function TagihanListPage() {
 	/**
 	 * Cetak tagihan massal: ambil SEMUA tagihan belum lunas yang cocok dengan
 	 * filter aktif, kelompokkan per siswa, lalu cetak satu halaman per siswa.
-	 * Status dipaksa "unpaid" karena yang dicetak hanya siswa yang masih punya
-	 * tunggakan.
+	 * `status=unpaid` di backend berarti "belum lunas" (termasuk yang sudah
+	 * dibayar sebagian/partial), jadi Biaya Awal yang di-DP tetap ikut tercetak.
 	 */
 	const handleBulkPrint = async () => {
 		if (!activeAy?.id) return;
